@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not A Goldfish: remember what you were doing</title>
+<meta name="description" content="A tiny floating ring for the Mac that keeps the one task you are on, and its time left, always in sight. Native, no account, nothing leaves your Mac.">
+<link rel="canonical" href="https://notagoldfish.site/">
+<meta name="theme-color" content="#F3F5F0">
+<meta name="color-scheme" content="light">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Not A Goldfish">
+<meta property="og:url" content="https://notagoldfish.site/">
+<meta property="og:title" content="Not A Goldfish: remember what you were doing">
+<meta property="og:description" content="A small ring for your Mac. It keeps one task and its time in sight, and everything else out.">
+<meta property="og:image" content="https://notagoldfish.site/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Not A Goldfish ring, with the goldfish completing it.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Not A Goldfish: remember what you were doing">
+<meta name="twitter:description" content="A small ring for your Mac. It keeps one task and its time in sight, and everything else out.">
+<meta name="twitter:image" content="https://notagoldfish.site/img/og.png">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/touch.png">
+<link rel="preload" href="fonts/familjen.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+<script>document.documentElement.classList.add('js')</script>
+<style>
+@font-face{font-family:"Familjen";src:url(fonts/familjen.woff2) format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Instrument";src:url(fonts/instrument.woff2) format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+:root{
+  --paper:#F3F5F0;--water:#E2EAE5;--mist:#CFDBD5;--ink:#16211F;--soft:#5F706B;--fish:#F0682B;--rust:#B8430F;
+  --g:clamp(20px,5vw,72px);--head:"Familjen",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--paper);color:var(--ink);-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:clip}
+@media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{margin:0;font-family:"Instrument",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:clamp(1.0625rem,1rem + .2vw,1.1875rem);line-height:1.55;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow-x:clip}
+h1,h2,h3{font-family:var(--head);font-weight:600;letter-spacing:-.03em;line-height:1.02;margin:0;text-wrap:balance}
+p,ul,figure{margin:0}
+p{text-wrap:pretty}
+img,svg,video{max-width:100%}
+button{font:inherit;color:inherit}
+[hidden]{display:none!important}
+:focus-visible{outline:2.5px solid var(--ink);outline-offset:3px}
+:focus:not(:focus-visible){outline:none}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.wrap{width:min(100% - 2*var(--g),1440px);margin-inline:auto}
+
+/* water */
+.water{position:fixed;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none}
+.water path{fill:none;stroke:var(--mist);stroke-width:1.1;vector-effect:non-scaling-stroke;opacity:.75}
+.drift{animation:drift 90s ease-in-out infinite alternate}
+.drift.slow{animation-duration:130s;animation-direction:alternate-reverse}
+@keyframes drift{from{transform:translate3d(0,0,0)}to{transform:translate3d(-56px,14px,0)}}
+.is-hidden .drift{animation-play-state:paused}
+
+/* top */
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:clamp(16px,2.4vw,28px)}
+.brand{display:inline-flex;align-items:center;gap:12px;min-height:44px;color:var(--ink);text-decoration:none;font-family:var(--head);font-weight:600;letter-spacing:-.02em;font-size:1.125rem;white-space:nowrap}
+.brand img{width:34px;height:34px;display:block}
+.status{color:var(--soft);font-size:.9375rem;line-height:1.35;text-align:right}
+
+/* hero */
+.hero{min-height:calc(100vh - 92px);min-height:calc(100svh - 92px);display:grid;align-items:center;padding-block:clamp(16px,3vw,40px) clamp(56px,8vw,96px)}
+.hero-grid{display:grid;gap:clamp(40px,6vw,96px);align-items:center}
+.hero h1{font-size:clamp(2.75rem,1.4rem + 4.6vw,6.25rem);max-width:11ch}
+.lede{margin-top:clamp(20px,2.4vw,32px);font-size:clamp(1.125rem,1rem + .5vw,1.4rem);color:var(--soft);max-width:31ch}
+.btn{margin-top:clamp(28px,3vw,40px);display:inline-flex;align-items:center;gap:12px;min-height:52px;padding:0 24px 0 20px;border-radius:12px;background:var(--ink);color:var(--paper);text-decoration:none;font-weight:600;transition:background-color .2s}
+.btn:hover{background:#26342F}
+.btn svg{width:14px;height:14px;flex:none}
+.ring-wrap{display:flex;justify-content:center}
+.ring{position:relative;width:min(100%,600px);aspect-ratio:1;container-type:inline-size}
+.ring-art,.ring-static{position:absolute;inset:0;width:100%;height:100%;display:block}
+html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
+.js .ring-static{display:none}
+.ring-ui{position:absolute;inset:17%;display:flex;align-items:center;justify-content:center;text-align:center}
+.panel{width:100%;display:flex;flex-direction:column;align-items:center}
+.ask{display:block;font-family:var(--head);font-weight:600;letter-spacing:-.03em;font-size:clamp(1.125rem,5.4cqi,2.25rem);line-height:1.1}
+#task{margin-top:clamp(8px,2.4cqi,18px);width:100%;min-height:44px;padding:6px 4px;font:inherit;font-size:max(16px,3.4cqi);text-align:center;color:var(--ink);background:transparent;border:0;border-bottom:2px solid var(--mist);border-radius:0;-webkit-appearance:none;appearance:none;transition:border-color .2s}
+#task::placeholder{color:var(--soft);opacity:1}
+#task:focus{border-bottom-color:var(--ink)}
+.mins{border:0;margin:clamp(12px,3.6cqi,28px) 0 0;padding:0;min-width:0;display:flex;justify-content:center;gap:clamp(4px,1.4cqi,10px)}
+.mins button{width:max(44px,11.5cqi);height:max(44px,11.5cqi);padding:0;border:0;border-radius:max(10px,2.6cqi);background:var(--water);font-family:var(--head);font-weight:600;letter-spacing:-.02em;font-size:max(16px,4.2cqi);cursor:pointer;transition:background-color .2s}
+.mins button:hover{background:var(--mist)}
+.hint{margin-top:clamp(10px,2.6cqi,20px);font-size:max(14px,2.6cqi);color:var(--soft)}
+.r-task{max-width:100%;font-size:max(16px,3.8cqi);font-weight:500;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.r-time{margin-top:1.5cqi;font-family:var(--head);font-weight:600;letter-spacing:-.04em;font-size:clamp(44px,17cqi,128px);line-height:1;font-variant-numeric:tabular-nums}
+.is-paused .r-time{color:var(--soft)}
+.r-up{font-family:var(--head);font-weight:600;letter-spacing:-.03em;font-size:clamp(30px,10cqi,76px);line-height:1;color:var(--rust)}
+.r-up + .r-task{margin-top:clamp(8px,2.4cqi,16px)}
+.r-btns{display:flex;justify-content:center;gap:10px;margin-top:clamp(12px,4cqi,32px)}
+.qbtn{min-height:44px;min-width:44px;padding:0 max(16px,3.4cqi);border:0;border-radius:12px;background:var(--water);color:var(--ink);font-size:max(16px,3cqi);font-weight:600;cursor:pointer;transition:background-color .2s}
+.qbtn:hover{background:var(--mist)}
+.qbtn.dark{background:var(--ink);color:var(--paper)}
+.qbtn.dark:hover{background:#26342F}
+
+/* film */
+.film{padding-block:clamp(40px,7vw,120px)}
+.film-wide{width:min(100% - 2*var(--g),1680px);margin-inline:auto}
+.frame{position:relative;aspect-ratio:16/9;background:var(--water);border-radius:clamp(12px,1.6vw,24px);overflow:hidden}
+.frame video{position:absolute;inset:0;width:100%;height:100%;display:block;background:var(--water)}
+.film-play{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center}
+.film-play:focus-visible{outline:none}
+.disc{width:clamp(76px,9vw,136px);aspect-ratio:1;border-radius:50%;background:var(--paper);display:grid;place-items:center;transition:transform .3s ease}
+.disc svg{width:30%;height:30%;margin-left:6%}
+.film-play:hover .disc{transform:scale(1.05)}
+.film-play:focus-visible .disc{box-shadow:0 0 0 4px var(--ink),0 0 0 8px var(--paper)}
+.film-cap{margin-top:16px;color:var(--soft);font-size:.9375rem}
+
+/* statement */
+.statement{padding-block:clamp(88px,11vw,176px) clamp(24px,3vw,48px)}
+.statement h2{font-size:clamp(2.25rem,1rem + 4vw,5.25rem);max-width:18ch}
+.statement h2 span{color:var(--soft)}
+.statement p{margin-top:clamp(32px,4vw,56px);max-width:34ch;font-size:clamp(1.125rem,1rem + .5vw,1.4rem)}
+
+/* features */
+.features{padding-bottom:clamp(96px,12vw,200px)}
+.feat{margin-top:clamp(64px,9vw,136px);display:grid;gap:28px}
+.feat h3{font-size:clamp(1.75rem,1.2rem + 1.9vw,3rem);line-height:1.05}
+.feat p{margin-top:16px;color:var(--soft);max-width:38ch;font-size:clamp(1.0625rem,1rem + .25vw,1.25rem)}
+.shot{position:relative;overflow:hidden;aspect-ratio:3/2;border-radius:clamp(16px,2vw,28px);background:var(--shot,#E7ECE8)}
+.shot img{position:absolute;left:50%;top:50%;width:133%;max-width:none;height:auto;display:block;transform:translate(-50%,-50%)}
+.f-focus{background:var(--ink);color:var(--paper);border-radius:clamp(20px,2.6vw,36px);padding:clamp(36px,6vw,88px) clamp(24px,5vw,72px)}
+.f-focus p{color:#A9BAB3}
+.art svg{display:block;width:100%;height:auto}
+@media (min-width:900px){
+  .hero-grid{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+  .ring-wrap{justify-content:flex-end}
+  .ring{width:min(100%,76vh,760px);width:min(100%,76svh,760px)}
+  .feat{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(48px,7vw,112px);align-items:center}
+  .f-setup,.f-voice{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+  .feat figure{order:0}
+}
+
+/* facts */
+.facts{border-top:1px solid var(--mist);padding-block:clamp(28px,4vw,48px) clamp(96px,12vw,180px)}
+.facts ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:10px clamp(24px,4vw,64px);font-size:clamp(1.0625rem,1rem + .4vw,1.375rem)}
+
+/* foot */
+.foot{background:var(--ink);color:var(--paper);padding-bottom:clamp(48px,6vw,88px)}
+.foot-fish{display:block;width:100%;height:120px}
+.foot .big{font-family:var(--head);font-weight:600;letter-spacing:-.03em;line-height:1.08;font-size:clamp(1.75rem,1rem + 2.6vw,3.5rem);max-width:22ch;text-wrap:balance}
+.foot .big + .big{margin-top:.35em;color:#A9B8B3}
+.foot .small{margin-top:clamp(40px,6vw,72px);font-size:.9375rem;color:#A9B8B3}
+
+@media (prefers-reduced-motion:reduce){
+  .drift{animation:none}
+  *,*::before,*::after{transition:none!important}
+}
+</style>
+</head>
+<body>
+<svg class="water" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+  <g class="drift">
+    <path d="M-120 170C160 110 360 236 640 200S1100 84 1560 160"/>
+    <path d="M-120 206C170 152 370 272 650 238S1110 126 1560 198"/>
+    <path d="M-120 242C180 194 380 306 660 276S1120 168 1560 236"/>
+  </g>
+  <g class="drift slow">
+    <path d="M-120 650C200 596 430 712 720 676S1170 566 1560 640"/>
+    <path d="M-120 690C210 640 440 750 730 716S1180 610 1560 680"/>
+    <path d="M1060 420C1110 380 1220 384 1250 430S1210 512 1140 506S1020 456 1060 420Z"/>
+  </g>
+</svg>
+
+<header class="top wrap">
+  <a class="brand" href="./"><img src="img/mark.svg" width="34" height="34" alt=""><span>Not A Goldfish</span></a>
+  <p class="status">Open source, coming soon</p>
+</header>
+
+<main>
+  <section class="hero wrap" aria-labelledby="h1">
+    <div class="hero-grid">
+      <div>
+        <h1 id="h1">Remember what you were doing.</h1>
+        <p class="lede">Not A Goldfish is a small ring for your Mac. It keeps one task and its time in sight, and everything else out.</p>
+        <a class="btn" id="watch" href="#film"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L2.9.7a.6.6 0 0 0-.9.5Z" fill="currentColor"/></svg>Watch the film</a>
+      </div>
+      <div class="ring-wrap">
+        <div class="ring" id="ring" data-anim="hero" data-state="idle" role="group" aria-label="Try it: a timer for one thing">
+          <img class="ring-static" src="img/mark.svg" width="256" height="256" alt="The Not A Goldfish ring, with the goldfish completing it.">
+          <svg class="ring-art" viewBox="0 0 600 600" style="overflow:visible" aria-hidden="true" focusable="false">
+            <circle cx="300" cy="300" r="250" fill="#F3F5F0" stroke="#CFDBD5" stroke-width="20"/>
+            <path id="ink" fill="none" stroke="#16211F" stroke-width="20" stroke-linecap="round"/>
+            <g id="fish"></g>
+          </svg>
+          <div class="ring-ui">
+            <form class="panel" id="p-idle" autocomplete="off">
+              <label class="ask" for="task">What’s the one thing?</label>
+              <input id="task" name="task" type="text" maxlength="120" placeholder="Type it here" enterkeyhint="go" spellcheck="false">
+              <fieldset class="mins">
+                <legend class="sr-only">Minutes</legend>
+                <button type="button" value="5" aria-label="5 minutes">5</button>
+                <button type="button" value="15" aria-label="15 minutes">15</button>
+                <button type="button" value="25" aria-label="25 minutes">25</button>
+                <button type="button" value="50" aria-label="50 minutes">50</button>
+              </fieldset>
+              <p class="hint">Return starts 25 minutes.</p>
+            </form>
+            <div class="panel" id="p-run" hidden>
+              <p class="r-task" id="run-task"></p>
+              <p class="r-time" id="run-time" role="timer">25:00</p>
+              <div class="r-btns">
+                <button type="button" class="qbtn" id="pause">Pause</button>
+                <button type="button" class="qbtn dark" id="done">Done</button>
+              </div>
+            </div>
+            <div class="panel" id="p-up" hidden>
+              <p class="r-up">Time’s up</p>
+              <p class="r-task" id="up-task"></p>
+              <div class="r-btns">
+                <button type="button" class="qbtn dark" id="up-done">Done</button>
+                <button type="button" class="qbtn" id="more">5 more</button>
+              </div>
+            </div>
+          </div>
+          <p class="sr-only" id="live" aria-live="polite"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="film" id="film" aria-labelledby="film-h">
+    <h2 class="sr-only" id="film-h">The film</h2>
+    <div class="film-wide">
+      <figure>
+        <div class="frame">
+          <video id="film-video" controls preload="none" playsinline poster="img/poster.jpg" width="1920" height="1080">
+            <source src="film.mp4" type="video/mp4">
+          </video>
+          <button type="button" class="film-play" id="film-play" hidden aria-label="Play the film, 49 seconds, with sound">
+            <span class="disc"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L2.9.7a.6.6 0 0 0-.9.5Z" fill="#16211F"/></svg></span>
+          </button>
+        </div>
+        <figcaption class="film-cap">49 seconds. Sound on.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="statement wrap" aria-labelledby="st-h">
+    <h2 id="st-h"><span>Technically, it’s a Pomodoro timer.</span><br>The timer isn’t the point.</h2>
+    <p>Minutes are easy to count; any clock can do it. The hard part is still doing the same thing when they run out. That is the part Not A Goldfish is for.</p>
+  </section>
+
+  <section class="features wrap" aria-labelledby="ft-h">
+    <h2 id="ft-h" class="sr-only">What it does</h2>
+
+    <article class="feat f-setup">
+      <figure class="shot"><img src="img/app-setup.png" width="1120" height="840" loading="lazy" decoding="async" alt="The task field asking “What’s the one thing?”, with minute choices 5, 15, 20, 25, 50 and 90."></figure>
+      <div class="feat-text">
+        <h3>Name one thing.</h3>
+        <p>Type the task and pick 5, 15, 20, 25, 50 or 90 minutes, or any number you like. One task at a time, on purpose.</p>
+      </div>
+    </article>
+
+    <article class="feat f-dial">
+      <div class="feat-text">
+        <h3>It stays in sight.</h3>
+        <p>A tiny ring floats on your screen with the task and the time left, so you never go looking for either. Both also show in the menu bar.</p>
+      </div>
+      <figure class="shot"><img src="img/app-dial.png" width="1120" height="840" loading="lazy" decoding="async" alt="The floating ring showing the task “Write the report” with 24:58 left."></figure>
+    </article>
+
+    <article class="feat f-focus">
+      <div class="feat-text">
+        <h3>Everything else stays out.</h3>
+        <p>Focus mode gives you 30 seconds to open what you need. Then it locks to the last two apps you used, and opening anything else leads straight back. Chrome and Firefox get four tabs at most. Done, pause or a break unlocks everything.</p>
+      </div>
+      <figure class="art">
+        <svg id="focus-art" data-anim="focus" viewBox="0 0 720 360" role="img" aria-label="The goldfish calm inside a ring, with grey windows kept outside it.">
+          <g fill="#22322E">
+            <rect x="56" y="52" width="150" height="100" rx="10"/>
+            <rect x="92" y="212" width="120" height="96" rx="10"/>
+            <rect x="506" y="40" width="140" height="92" rx="10"/>
+            <rect x="492" y="200" width="170" height="112" rx="10"/>
+          </g>
+          <g stroke="#31443F" stroke-width="2">
+            <path d="M56 72H206M92 232H212M506 60H646M492 220H662"/>
+          </g>
+          <g fill="#31443F">
+            <rect x="72" y="88" width="90" height="7" rx="3.5"/><rect x="72" y="104" width="64" height="7" rx="3.5"/>
+            <rect x="108" y="248" width="70" height="7" rx="3.5"/><rect x="108" y="264" width="50" height="7" rx="3.5"/>
+            <rect x="522" y="76" width="84" height="7" rx="3.5"/><rect x="522" y="92" width="56" height="7" rx="3.5"/>
+            <rect x="508" y="236" width="110" height="7" rx="3.5"/><rect x="508" y="252" width="76" height="7" rx="3.5"/>
+          </g>
+          <circle cx="360" cy="180" r="112" fill="#16211F" stroke="#F3F5F0" stroke-width="13"/>
+          <g id="focus-fish"></g>
+        </svg>
+      </figure>
+    </article>
+
+      <article class="feat f-voice">
+        <figure class="shot"><img src="img/app-voice.png" width="1120" height="840" loading="lazy" decoding="async" alt="The voice panel showing “Give me 10 more minutes.”"></figure>
+        <div class="feat-text">
+          <h3>Say it.</h3>
+          <p>Hold the right Option key and say “ten more minutes”, “I'm done” or “take a break”. “Later, check the hosting bill” parks a stray thought in a list. Speech is recognised on your Mac. Voice needs macOS 26.</p>
+        </div>
+      </article>
+      <article class="feat f-alarm">
+        <div class="feat-text">
+          <h3>It will not let you forget.</h3>
+          <p>At zero the ring opens up and rings. It keeps coming back until you answer.</p>
+        </div>
+        <figure class="shot"><img src="img/app-alarm.png" width="1120" height="840" loading="lazy" decoding="async" alt="The ring at zero, opened up in warm colours, showing “Write the report” and +0:02."></figure>
+      </article>
+  </section>
+
+  <section class="facts wrap" aria-label="Requirements">
+    <ul>
+      <li>macOS 14 or later.</li>
+      <li>Voice needs macOS 26.</li>
+      <li>No account.</li>
+      <li>Nothing leaves your Mac.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">
+  <svg class="foot-fish" id="foot-fish" data-anim="foot" viewBox="0 0 1440 120" aria-hidden="true" focusable="false"><g id="foot-g"></g></svg>
+  <div class="wrap">
+    <p class="big">In fairness, real goldfish can remember things for months.</p>
+    <p class="big">They’ve just never had browser tabs.</p>
+    <p class="small">Not A Goldfish · Open source, coming soon</p>
+  </div>
+</footer>
+
+<script src="fish.js"></script>
+<script>
+(() => {
+  'use strict'
+  const F = window.Fish
+  const $ = id => document.getElementById(id)
+  const TAU = Math.PI * 2
+  const root = document.documentElement
+  const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
+  let reduced = !!(mq && mq.matches)
+
+  /* ---------- hero ring geometry ---------- */
+  const C = 300, R = 250, LEN = 142, TRACK = 20
+  const TH0 = 1.6 * LEN / R                  // nose angle when the tail sits at the top
+  const GAP = (0.2 * LEN + TRACK / 2) / R    // ink stops just ahead of the nose, as in the logo
+  const LAP = 48, IDLE_AT = 2.3
+
+  const ring = $('ring'), ink = $('ink'), fishG = $('fish')
+  const pIdle = $('p-idle'), pRun = $('p-run'), pUp = $('p-up')
+  const input = $('task'), runTask = $('run-task'), runTime = $('run-time'), upTask = $('up-task')
+  const pauseBtn = $('pause'), doneBtn = $('done'), upDone = $('up-done'), moreBtn = $('more'), live = $('live')
+  const KEY = 'notagoldfish.timer', BASE = document.title, AWAY = 'What were you doing?'
+
+  let S = null, away = document.hidden, endTimer = 0, ticker = 0, raf = 0
+
+  /* ---------- state ---------- */
+  function clean(v) {
+    if (!v || typeof v !== 'object') return null
+    const task = typeof v.task === 'string' ? v.task.slice(0, 120) : ''
+    const dur = Number(v.dur)
+    if (!task || !(dur > 0) || dur > 864e5) return null
+    if (v.up === true) return { task, dur, up: true }
+    if (v.paused === true && Number(v.left) >= 0) return { task, dur, paused: true, left: Math.min(Number(v.left), dur) }
+    if (Number.isFinite(Number(v.end))) return { task, dur, end: Number(v.end) }
+    return null
+  }
+  function load() {
+    try {
+      const s = clean(JSON.parse(localStorage.getItem(KEY)))
+      return s && !s.up && !s.paused && s.end <= Date.now() ? { task: s.task, dur: s.dur, up: true } : s
+    } catch (e) { return null }
+  }
+  function save() {
+    try { if (S) localStorage.setItem(KEY, JSON.stringify(S)); else localStorage.removeItem(KEY) } catch (e) {}
+  }
+  const left = () => !S || S.up ? 0 : S.paused ? S.left : Math.max(0, S.end - Date.now())
+  const progress = () => !S ? 0 : S.up ? 1 : Math.min(1, Math.max(0, 1 - left() / S.dur))
+  const running = () => !!(S && !S.up && !S.paused)
+  const fmt = ms => { const s = Math.ceil(ms / 1000), m = Math.floor(s / 60), r = s % 60; return m + ':' + (r < 10 ? '0' : '') + r }
+
+  function setTitle(t) { if (document.title !== t) document.title = t }
+  function paint() {
+    if (S && !S.up) {
+      const t = fmt(left())
+      if (runTime.textContent !== t) runTime.textContent = t
+      setTitle((S.paused ? 'Paused ' : '') + t + ' · ' + S.task)
+    } else if (S) setTitle("Time’s up · " + S.task)
+    else setTitle(away ? AWAY : BASE)
+  }
+  function say(msg) { live.textContent = ''; setTimeout(() => { live.textContent = msg }, 80) }
+
+  function check() { if (running() && left() <= 0) finish(true) }
+  function schedule() {
+    clearTimeout(endTimer); clearInterval(ticker); endTimer = ticker = 0
+    if (!running()) return
+    endTimer = setTimeout(check, Math.min(left() + 30, 2147483000))
+    ticker = setInterval(() => { check(); paint(); if (!raf && vis.hero && !document.hidden) drawHero() }, 250)
+  }
+  function sync() {
+    const st = !S ? 'idle' : S.up ? 'up' : 'run'
+    ring.dataset.state = st
+    pIdle.hidden = st !== 'idle'; pRun.hidden = st !== 'run'; pUp.hidden = st !== 'up'
+    ring.classList.toggle('is-paused', !!(S && S.paused))
+    if (S) { runTask.textContent = S.task; upTask.textContent = S.task }
+    pauseBtn.textContent = S && S.paused ? 'Resume' : 'Pause'
+    paint(); drawHero(); schedule(); wake()
+  }
+  function set(next) { S = next; save(); sync() }
+  const focus = el => { try { el.focus({ preventScroll: true }) } catch (e) { el.focus() } }
+
+  function start(min, task) {
+    audio()
+    task = task || input.value.trim().replace(/\s+/g, ' ').slice(0, 120) || 'The one thing'
+    set({ task, dur: min * 60000, end: Date.now() + min * 60000 })
+    say('Started: ' + task + ', ' + min + ' minutes.')
+    focus(pauseBtn)
+  }
+  function finish(sound) {
+    if (!S) return
+    const had = ring.contains(document.activeElement)
+    set({ task: S.task, dur: S.dur, up: true })
+    if (sound) { say("Time’s up: " + S.task + '.'); chime() }
+    if (had) focus(upDone)
+  }
+  function done() { set(null); input.value = ''; focus(input) }
+
+  pIdle.addEventListener('submit', e => { e.preventDefault(); start(25) })
+  pIdle.querySelectorAll('.mins button').forEach(b => b.addEventListener('click', () => start(Number(b.value) || 25)))
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); start(25) } })
+  pauseBtn.addEventListener('click', () => {
+    if (!S || S.up) return
+    set(S.paused ? { task: S.task, dur: S.dur, end: Date.now() + S.left } : { task: S.task, dur: S.dur, paused: true, left: left() })
+  })
+  doneBtn.addEventListener('click', done)
+  upDone.addEventListener('click', done)
+  moreBtn.addEventListener('click', () => { if (S) start(5, S.task) })
+
+  /* ---------- sound: a soft two-note mallet ---------- */
+  let ac = null
+  function audio() {
+    try {
+      const A = window.AudioContext || window.webkitAudioContext
+      if (!ac && A) ac = new A()
+      if (ac && ac.state === 'suspended') ac.resume().catch(() => {})
+    } catch (e) { ac = null }
+    return ac
+  }
+  function note(a, f, t) {
+    const out = a.createGain()
+    out.gain.setValueAtTime(0.0001, t)
+    out.gain.exponentialRampToValueAtTime(0.22, t + 0.012)
+    out.gain.exponentialRampToValueAtTime(0.0001, t + 1.8)
+    out.connect(a.destination)
+    ;[[1, 1, 1.8], [3.99, 0.16, 0.35]].forEach(([m, amp, len]) => {
+      const o = a.createOscillator(), g = a.createGain()
+      o.type = 'sine'; o.frequency.value = f * m
+      g.gain.setValueAtTime(amp, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len)
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + 1.9)
+    })
+  }
+  function chime() {
+    try { const a = audio(); if (!a) return; const t = a.currentTime + 0.05; note(a, 659.25, t); note(a, 523.25, t + 0.42) } catch (e) {}
+  }
+
+  /* ---------- drawing ---------- */
+  const vis = { hero: true, focus: false, foot: false }
+  function drawHero(now) {
+    if (!F) return
+    const sec = (now == null ? performance.now() : now) / 1000
+    let nose
+    if (!S) {
+      nose = reduced ? IDLE_AT : IDLE_AT + sec * TAU / LAP
+      ink.setAttribute('d', F.arc(C, C, R, nose + GAP, nose + TAU - TH0 - TRACK / 2 / R))   // the logo, swimming
+    } else {
+      const a1 = progress() * TAU, a0 = Math.max(0, a1 + TH0 + GAP - TAU)
+      nose = TH0 + a1
+      if (a1 - a0 > 0.004) ink.setAttribute('d', F.arc(C, C, R, a0, a1)); else ink.removeAttribute('d')
+    }
+    const sway = reduced ? 0 : S && S.paused ? 0.35 : 1
+    fishG.innerHTML = F.svg(F.draw(F.onRing(C, C, R, nose), { len: LEN, t: sec * 0.6, sway }))
+  }
+  const focusSvg = $('focus-art'), focusG = $('focus-fish')
+  function drawFocus(now) {
+    if (!F || !focusG) return
+    const sec = (now == null ? performance.now() : now) / 1000
+    const a = reduced ? 2.2 : sec * TAU / 30
+    focusG.innerHTML = F.svg(F.draw(F.onRing(360, 180, 58, a), { len: 82, t: sec * 0.5, sway: reduced ? 0 : 0.8 }))
+  }
+  const footSvg = $('foot-fish'), footG = $('foot-g')
+  let footW = 1440
+  function measure() {
+    if (!footSvg) return
+    footW = Math.max(1, Math.round(footSvg.getBoundingClientRect().width)) || 1440
+    footSvg.setAttribute('viewBox', '0 0 ' + footW + ' 120')
+  }
+  function drawFoot(now) {
+    if (!F || !footG) return
+    const sec = (now == null ? performance.now() : now) / 1000, L = 64
+    let x = footW * 0.7, y = 62, h = 0
+    if (!reduced) {
+      x = (sec * 30) % (footW + 1.9 * L) - 0.1 * L
+      y = 62 + 10 * Math.sin(sec * 0.35)
+      h = Math.atan(10 * 0.35 * Math.cos(sec * 0.35) / 30)
+    }
+    footG.innerHTML = F.svg(F.draw(F.onLine(x, y, h), { len: L, t: sec * 0.6, sway: reduced ? 0 : 1 }))
+  }
+  const draws = { hero: drawHero, focus: drawFocus, foot: drawFoot }
+
+  const animating = () => !!F && !reduced && !document.hidden && (vis.hero || vis.focus || vis.foot)
+  function wake() { if (!raf && animating()) raf = requestAnimationFrame(frame) }
+  function frame(now) {
+    raf = 0
+    if (!animating()) return
+    if (vis.hero) drawHero(now)
+    if (vis.focus) drawFocus(now)
+    if (vis.foot) drawFoot(now)
+    paint()
+    raf = requestAnimationFrame(frame)
+  }
+
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(e => { const k = e.target.dataset.anim; vis[k] = e.isIntersecting; if (e.isIntersecting) draws[k]() })
+      wake()
+    }, { rootMargin: '80px 0px' })
+    ;[ring, focusSvg, footSvg].forEach(el => { if (el) io.observe(el) })
+  } else { vis.focus = vis.foot = true }
+
+  if (mq) {
+    const onMotion = e => { reduced = e.matches; drawHero(); drawFocus(); drawFoot(); wake() }
+    if (mq.addEventListener) mq.addEventListener('change', onMotion); else if (mq.addListener) mq.addListener(onMotion)
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    away = document.hidden
+    root.classList.toggle('is-hidden', document.hidden)
+    check(); paint(); wake()
+  })
+  window.addEventListener('blur', () => { away = true; paint() })
+  window.addEventListener('focus', () => { away = false; paint() })
+  window.addEventListener('resize', () => { measure(); drawFoot() })
+  window.addEventListener('storage', e => { if (e.key === KEY || e.key === null) { S = load(); sync() } })
+
+  /* ---------- screenshots: panel takes the image's own corner colour ---------- */
+  document.querySelectorAll('.shot img').forEach(img => {
+    const sample = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 4
+        const x = c.getContext('2d', { willReadFrequently: true })
+        x.drawImage(img, 0, 0, 4, 4, 0, 0, 4, 4)
+        const d = x.getImageData(0, 0, 4, 4).data
+        let r = 0, g = 0, b = 0
+        for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2] }
+        const n = d.length / 4
+        img.parentElement.style.setProperty('--shot', 'rgb(' + Math.round(r / n) + ',' + Math.round(g / n) + ',' + Math.round(b / n) + ')')
+      } catch (e) {}
+    }
+    if (img.complete && img.naturalWidth) sample(); else img.addEventListener('load', sample, { once: true })
+  })
+
+  /* ---------- film ---------- */
+  const video = $('film-video'), playBtn = $('film-play')
+  function playFilm() {
+    if (!video) return
+    if (playBtn) playBtn.hidden = true
+    video.controls = true
+    try { const p = video.play(); if (p && p.catch) p.catch(() => {}) } catch (e) {}
+  }
+  if (video && playBtn) {
+    video.controls = false
+    playBtn.hidden = false
+    playBtn.addEventListener('click', () => { playFilm(); focus(video) })
+    video.addEventListener('play', () => { playBtn.hidden = true; video.controls = true })
+  }
+  $('watch').addEventListener('click', e => {
+    if (!video) return
+    e.preventDefault()
+    playFilm()
+    $('film').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+    focus(video)
+  })
+
+  /* ---------- go ---------- */
+  root.classList.toggle('is-hidden', document.hidden)
+  measure()
+  S = load()
+  save()
+  sync()
+  drawFocus(); drawFoot()
+})()
+</script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+import Foundation
+var fails = 0
+func check(_ ok: Bool, _ name: String) { print(ok ? "ok   \(name)" : "FAIL \(name)"); if !ok { fails += 1 } }
+let t0 = Date(timeIntervalSince1970: 1_000_000)
+func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+
+var c = TimerCore()
+c.start(task: "A", seconds: 1200, now: t0)
+check(clock(c.remaining(now: t0)) == "20:00", "starts at 20:00")
+check(!c.tick(now: at(1199)), "not early")
+c.pause(now: at(300)); check(c.remaining(now: at(9999)) == 900, "pause freezes")
+check(!c.tick(now: at(9999)), "paused never fires")
+c.resume(now: at(1000)); check(c.remaining(now: at(1100)) == 800, "resume continues")
+c.extend(300, now: at(1100)); check(c.remaining(now: at(1100)) == 1100, "+5 while running")
+check(c.elapsed(now: at(1100)) == 400, "elapsed excludes pause")
+check(c.tick(now: at(50000)), "fires after sleeping past the end")
+check(!c.tick(now: at(50001)), "fires once")
+check(c.elapsed(now: at(50001)) == 1500, "overtime not counted as focus")
+c.extend(300, now: at(50010)); check(c.phase == .running && c.remaining(now: at(50010)) == 300, "+5 after finish")
+check(c.elapsed(now: at(50010)) == 1500, "elapsed kept after late +5")
+let back = try! JSONDecoder().decode(TimerCore.self, from: JSONEncoder().encode(c))
+check(back == c, "state round trips")
+
+func p(_ s: String, _ t: String, _ m: Int?) { let r = parseEntry(s); check(r.task == t && r.minutes == m, "parse \(s) -> \(r)") }
+p("Write report 35m", "Write report", 35); p("Write report 20 min", "Write report", 20)
+p("Read chapter 5", "Read chapter 5", nil); p("Review 1h30m", "Review", 90); p("Review 1h 30m", "Review", 90)
+p("Plan 2h", "Plan", 120); p("45m", "", 45); p("Fix form", "Fix form", nil); p("Section 5h3m4", "Section 5h3m4", nil)
+p("Write report for 20 minutes.", "Write report", 20); p("Write report for half an hour", "Write report", 30)
+p("Gym for an hour", "Gym", 60); p("Plan for 1 hour 15 minutes", "Plan", 75); p("What is it for", "What is it for", nil)
+p("Call Dr. Rao.", "Call Dr. Rao.", nil); p("Deploy app25m", "Deploy app25m", nil); p("x 0m", "x 0m", nil); p("x 999m", "x 999m", nil); p("", "", nil)
+
+func say(_ s: String, _ want: Command, active: Bool = true) { let r = interpret(s, active: active); check(r == want, "say \(s) -> \(r)") }
+say("The report for 20 minutes", .start(task: "Report", minutes: 20))
+say("I want to spend 20 minutes on the report", .start(task: "Report", minutes: 20))
+say("I want to spend about twenty five minutes on the report.", .start(task: "Report", minutes: 25))
+say("Write report for five minutes", .start(task: "Write report", minutes: 5))
+say("Hey, I'd like to work on my LinkedIn post for half an hour please", .start(task: "LinkedIn post", minutes: 30))
+say("Let's do 45 minutes of reading", .start(task: "Reading", minutes: 45))
+say("Set a timer for 10 minutes to call mom", .start(task: "Call mom", minutes: 10))
+say("Start a 15 minute timer for emails", .start(task: "Emails", minutes: 15))
+say("I’m going to clean the kitchen for an hour and a half", .start(task: "Clean the kitchen", minutes: 90))
+say("I want to work on the Instinct task for ten minutes and wrap it up", .start(task: "Instinct task", minutes: 10))
+say("The Instinct task and wrap it up", .start(task: "Instinct task", minutes: nil))
+say("Email Sam, then get it done in 15 minutes", .start(task: "Email Sam", minutes: 15))
+say("For 20 minutes clean and tidy the desk", .start(task: "Clean and tidy the desk", minutes: 20))
+say("Salt and pepper shoot for 30 minutes", .start(task: "Salt and pepper shoot", minutes: 30))
+say("I'm completing this app for five minutes", .start(task: "Completing this app", minutes: 5))
+say("I want to work on our research project for the next 15 minutes", .start(task: "Research project", minutes: 15))
+say("Set a timer, 25 minutes, to write my LinkedIn post.", .start(task: "Write my LinkedIn post", minutes: 25))
+say("Uh. Can we have a task for 10 minutes basically named call with Josh?", .start(task: "Call with Josh", minutes: 10))
+say("Can you pause the task?", .pause); say("Uh, can you resume the task now?", .resume)
+say("Can you decrease the time of the task to 4 minutes?", .setTotal(4)); say("Can you increase the time by two minutes?", .more(2))
+say("Decrease the time by 4 minutes", .less(4)); say("Make it 15 minutes", .setTotal(15)); say("Change the timer to half an hour", .setTotal(30))
+for s in ["Uh, can you mark the task as over?", "This task is done, bro.", "The task is finished.", "Task is finished", "I finished the task", "I have completed this task.",
+          "The timer is over", "It's done", "This is done", "Okay, I'm done", "We're done here", "Finish the task", "End this task", "Can you end the timer please",
+          "Wrap it up", "Task completed", "My task is complete", "I've finished it", "Mark this as complete", "Consider it done", "The work is done"] { say(s, .done) }
+for s in ["Close the task, it's done.", "It's done. Close the task.", "Okay, I'm done, stop the timer"] { say(s, .done) }
+say("Want to work on LinkedIn task for 15 minutes.", .start(task: "LinkedIn task", minutes: 15)); say("Milk, eggs, bread for 10 minutes", .start(task: "Milk, eggs, bread", minutes: 10))
+for s in ["Stop.", "Stop it", "Can you stop the task", "Stop for now", "Stop working on this task", "Pause."] { say(s, .pause) }
+check(pauseAllowed(after: "Start LinkedIn task", active: false) > 3 && pauseAllowed(after: "Pause.", active: true) < 2 && pauseAllowed(after: "Start LinkedIn", active: true) > 3, "unfinished sentences get more time")
+check(startsPlainly("Start LinkedIn task") && startsPlainly("Okay, start emails") && !startsPlainly("Let's start now") && !startsPlainly("We should start dinner"), "plain start")
+for s in ["Make the task 15 minutes, battery 10, the time that has passed.", "Make the task 15 minutes, barring the time that has passed", "Make this task 15 minutes minus the time that's already passed",
+          "Can you make the task 15 minutes in total?", "Change the time of the LinkedIn task to 15 minutes", "Reduce the task to 15 minutes and keep everything else the same",
+          "Set the timer to 15 minutes but keep the same task", "I want to make it 15 minutes", "Bring it down to 15 minutes", "Make the task 15 minutes."] { say(s, .setTotal(15)) }
+for s in ["Decrease the time of the task by 15 minutes", "Decrease the time of the task by 15 minutes and keep the remaining things as it is", "Reduce the LinkedIn task by fifteen minutes",
+          "Take 15 minutes off the LinkedIn task", "Can you cut it by 15 minutes?", "Remove 15 minutes from the timer", "Shorten it by 15 minutes, keep the same task"] { say(s, .less(15)) }
+for s in ["Add 15 minutes to the LinkedIn task", "Increase the LinkedIn task by 15 minutes", "Extend this by 15 minutes because I'm slow", "Add 15 more minutes"] { say(s, .more(15)) }
+say("Leave it at 10 minutes left", .setLeft(10)); say("Make the time remaining 10 minutes", .setLeft(10))
+say("Make dinner for 20 minutes", .start(task: "Make dinner", minutes: 20)); say("Cut the video for 20 minutes", .start(task: "Cut the video", minutes: 20))
+say("Set the timer for 10 minutes to call mom", .start(task: "Call mom", minutes: 10), active: false)
+check(talksAboutTime("Make the task something battery") && talksAboutTime("Can you reduce this thing") && !talksAboutTime("Make dinner for 20 minutes") && !talksAboutTime("Work on LinkedIn"), "talks about time")
+for s in ["Increased task by 10 minutes.", "In Greece, 10 minutes.", "Increase time by 10 minutes.", "In Greece the time by ten minutes", "Can you increased the time by 10 minutes", "Extended by 10 minutes"] { say(s, .more(10)) }
+for s in ["The crease time by 5 minutes", "Decreased five minutes", "Reduced it by 5 minutes"] { say(s, .less(5)) }
+for s in ["Later: check the hosting bill", "Later, check the hosting bill.", "Note to self, check the hosting bill", "Remind me later to check the hosting bill", "Save this for later: check the hosting bill"] { say(s, .later("Check the hosting bill")) }
+say("Later, call mom for 10 minutes", .later("Call mom for 10 minutes"), active: false); say("Note taking for 20 minutes", .start(task: "Note taking", minutes: 20))
+say("Trip to Greece for 20 minutes", .start(task: "Trip to Greece", minutes: 20)); say("In Greece research for 20 minutes", .start(task: "In Greece research", minutes: 20), active: false)
+do {
+    var t = TabLimit()
+    check(t.extra(in: ["1", "2"]).isEmpty && t.extra(in: ["1", "2", "3", "4"]).isEmpty, "four tabs are fine")
+    check(t.extra(in: ["1", "2", "3", "4", "5"]) == ["5"], "fifth tab goes")
+    check(t.extra(in: ["1", "3", "4", "6"]).isEmpty, "closing one makes room")
+    check(t.extra(in: ["21", "22", "23", "24", "25", "26"]).isEmpty, "renumbered tabs are left alone")
+    var many = TabLimit()
+    check(many.extra(in: ["1", "2", "3", "4", "5", "6"]).isEmpty && many.extra(in: ["1", "2", "3", "4", "5", "6", "7"]) == ["7"], "open tabs are never closed")
+    check(many.extra(in: ["1", "2", "3"]).isEmpty && many.extra(in: ["1", "2", "3", "8"]).isEmpty, "room again below the limit")
+}
+say("Finish line painting", .start(task: "Finish line painting", minutes: nil)); say("Overdue invoices for 20 minutes", .start(task: "Overdue invoices", minutes: 20))
+say("Complete tax forms for 30 minutes", .start(task: "Complete tax forms", minutes: 30)); say("Call mom for 10 minutes", .start(task: "Call mom", minutes: 10))
+say("Set a timer to 10 minutes", .needsName(minutes: 10), active: false); say("Switch to emails", .start(task: "Emails", minutes: nil))
+check(!asksToStart("The task is sort of wrapping") && asksToStart("Start the budget"), "only clear requests replace a task")
+say("Google TLD research", .start(task: "Google TLD research", minutes: nil))
+say("Finish the report for 20 minutes", .start(task: "Finish the report", minutes: 20))
+say("Research more sources for 20 minutes", .start(task: "Research more sources", minutes: 20))
+say("Read chapter five", .start(task: "Read chapter five", minutes: nil))
+say("Set up the server", .start(task: "Set up the server", minutes: nil))
+say("Stop motion video for 1 hour", .start(task: "Stop motion video", minutes: 60))
+say("Pause the music app bug", .start(task: "Pause the music app bug", minutes: nil))
+say("Break down the budget", .start(task: "Break down the budget", minutes: nil))
+say("Five minutes", .needsName(minutes: 5), active: false); say("I want to work on a task", .needsName(minutes: nil))
+say("No", .nothing); say("Never mind.", .nothing)
+say("Pause", .pause); say("Can you pause it for a bit", .pause); say("Hold on", .pause)
+say("Resume the task", .resume); say("Keep going", .resume); say("I'm back", .resume)
+say("I'm done", .done); say("I'm done with this one", .done); say("Finished", .done); say("Stop the timer", .pause); say("Mark it as done", .done)
+say("Give me ten more minutes", .more(10)); say("Add 5 minutes", .more(5)); say("I need another 15 minutes", .more(15)); say("A bit longer", .more(5)); say("Extend by half an hour", .more(30))
+say("Take off five minutes", .less(5)); say("Remove 10 minutes", .less(10)); say("Make it 5 minutes shorter", .less(5)); say("Make it 10 minutes longer", .more(10))
+say("I need a break", .rest(nil)); say("Take a ten minute break", .rest(10)); say("Break", .rest(nil))
+check(parseEntry("Email for five minutes").minutes == 5 && parseEntry("Read chapter five").minutes == nil, "typed box knows number words")
+var e = TimerCore(); e.start(task: "C", seconds: 600, now: t0); e.shorten(by: 900, now: t0); check(e.remaining(now: t0) == 60, "less never goes under a minute")
+
+check(breakMinutes(afterFocus: 1500, sessionsToday: 1) == 5, "25 -> 5 break")
+check(breakMinutes(afterFocus: 3000, sessionsToday: 2) == 10, "50 -> 10 break")
+check(breakMinutes(afterFocus: 1500, sessionsToday: 4) == 15, "4th -> long break")
+check((0..<30).allSatisfy(isRinging), "rings 30 s without a gap")
+check((60..<65).allSatisfy(isRinging) && !isRinging(overtimeSecond: 65) && !isRinging(overtimeSecond: 45), "5 s reminder each minute")
+check((600..<605).allSatisfy(isRinging) && !(605...4000).contains(where: isRinging), "gives up after 10 minutes")
+var d = TimerCore(); d.start(task: "B", seconds: 660, now: t0)
+d.shorten(now: at(60)); check(d.remaining(now: at(60)) == 300 && d.elapsed(now: at(60)) == 60, "-5 keeps time spent")
+d.shorten(now: at(60)); check(d.remaining(now: at(60)) == 240, "-1 at five minutes or less")
+d.pause(now: at(60)); d.shorten(now: at(99)); check(d.remaining(now: at(99)) == 180 && d.elapsed(now: at(99)) == 60, "-1 while paused")
+d.shorten(now: at(99)); d.shorten(now: at(99)); d.shorten(now: at(99)); check(d.remaining(now: at(99)) == 60, "never shortens below a minute")
+check(clock(3661) == "1:01:01" && clock(0.2) == "0:01", "clock format")
+print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

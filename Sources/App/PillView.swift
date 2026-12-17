@@ -1,0 +1,209 @@
+import SwiftUI
+
+private let blue = Color(hue: 0.58, saturation: 0.75, brightness: 0.95)
+private let coral = Color(red: 0.95, green: 0.38, blue: 0.32)
+
+private extension View {
+    /// Apple's Liquid Glass, or the older blur before macOS 26.
+    @ViewBuilder func glass<S: Shape>(_ shape: S, tint: Color? = nil) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.tint(tint), in: shape)
+        } else {
+            background(shape.fill((tint ?? .clear))).background(.ultraThinMaterial, in: shape)
+        }
+    }
+}
+
+/// A small ring at rest, a round dial on hover or when time is up, and an entry box for a new task.
+struct PillView: View {
+    static let dot: CGFloat = 24, dial: CGFloat = 156, margin: CGFloat = 26   // margin leaves room for the glass shadow
+    static let dotMargin: CGFloat = 16
+    @ObservedObject var m: Model
+
+    static func size(_ m: Model) -> NSSize {
+        if m.talk != nil { return NSSize(width: 300 + margin * 2, height: 60 + margin * 2) }
+        if m.setup { return NSSize(width: 312 + margin * 2, height: 84 + margin * 2) }
+        let d = m.dialShown ? dial + margin * 2 : dot + dotMargin * 2
+        return NSSize(width: d, height: d)
+    }
+
+    var body: some View {
+        Group {
+            if let talk = m.talk {
+                HStack(spacing: 12) {
+                    Ring(fraction: 1, mood: .focus, moving: m.talkLive, lineWidth: 5)
+                        .frame(width: 28, height: 28)
+                        .overlay(Image(systemName: m.talkIcon).font(.system(size: 9)).opacity(m.talkLive ? 1 : 0.4))
+                        .accessibilityHidden(true)
+                    Text(talk).font(.system(size: 14, weight: .medium)).lineLimit(2).truncationMode(.head)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .glass(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .padding(Self.margin)
+            } else if m.setup {
+                SetupView(m: m)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .padding(Self.margin)
+            } else {
+                DialView(m: m)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct DialView: View {
+    @ObservedObject var m: Model
+    @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var finished: Bool { m.core.phase == .finished }
+    private var paused: Bool { m.core.phase == .paused }
+    private var mood: Ring.Mood {
+        switch m.core.phase {
+        case .idle: return .idle
+        case .finished: return .alarm
+        default: return m.isRest ? .rest : m.fractionLeft <= 0.2 ? .ending : .focus
+        }
+    }
+
+    var body: some View {
+        let open = m.dialOpen
+        let d = open ? PillView.dial : PillView.dot - 2
+        ZStack {
+            if finished { Circle().fill(coral.opacity(pulse ? 0.45 : 0.12)).onAppear(perform: startPulse).onDisappear { pulse = false } }
+            Ring(fraction: finished ? 1 : m.fractionLeft, mood: mood, moving: !paused, lineWidth: open ? 6 : 4)
+                .padding(open ? 5 : 2)
+                .accessibilityHidden(true)
+            if open { face.transition(.opacity.combined(with: .scale(scale: 0.6))) }
+        }
+        .frame(width: d, height: d)
+        .glass(Circle())
+        .offset(open ? .zero : m.dotOffset)
+        .accessibilityElement(children: open ? .contain : .combine)
+        .accessibilityLabel(m.core.phase == .idle ? "Not A Goldfish, start a task" : "\(m.core.task), \(m.timeText)")
+        .accessibilityAction { if m.core.phase == .idle { m.setup = true } else { m.pinned = true } }
+        .help(m.core.phase == .idle ? "Click to start a task" : "")
+    }
+
+    private var face: some View {
+        VStack(spacing: 5) {
+            Text(finished && m.isRest ? "Break's over" : m.core.task)
+                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
+                .multilineTextAlignment(.center).lineLimit(2).truncationMode(.tail)
+                .frame(width: 102).frame(height: 32, alignment: .bottom)
+                .help(m.core.task)
+            Button { if !finished { m.togglePause() } } label: {
+                Text((finished ? "+" : "") + m.timeText)
+                    .font(.system(size: 25, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.primary.opacity(paused ? 0.45 : 1))
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(width: 112)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(finished ? "Time's up" : paused ? "Paused. Click to resume" : "Click to pause")
+            HStack(spacing: 4) {
+                if finished {
+                    RoundButton(symbol: "plus", label: "5 more minutes") { m.extend() }
+                    if m.isRest { RoundButton(symbol: "arrow.right", label: "Back to work", fill: coral) { m.backToWork() } }
+                    else {
+                        RoundButton(symbol: "checkmark", label: "Done", fill: coral) { m.done() }
+                        RoundButton(symbol: "cup.and.saucer.fill", label: "Take a \(m.suggestedBreak) minute break") { m.startBreak() }
+                    }
+                } else {
+                    RoundButton(symbol: "minus", label: "Remove \(m.shortenMinutes ?? 1) min") { m.shorten() }
+                        .disabled(m.shortenMinutes == nil).opacity(m.shortenMinutes == nil ? 0.3 : 1)
+                    RoundButton(symbol: "checkmark", label: m.isRest ? "End break" : "Done", fill: blue) { m.done() }
+                    RoundButton(symbol: "plus", label: "Add 5 min") { m.extend() }
+                }
+            }
+        }
+        .offset(y: -1)
+        .fixedSize()
+    }
+
+    private func startPulse() {
+        if reduceMotion { pulse = true }
+        else { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true } }
+    }
+}
+
+private struct RoundButton: View {
+    let symbol: String, label: String
+    var fill: Color?
+    let action: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(fill == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+                .frame(width: 27, height: 27)
+                .background(Circle().fill(fill.map { $0.opacity(over ? 0.8 : 1) } ?? .primary.opacity(over ? 0.22 : 0.11)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain).onHover { over = $0 }
+        .help(label).accessibilityLabel(label)
+    }
+}
+
+private struct Chip: View {
+    let title: String
+    let filled: Bool
+    let action: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity).frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: 8)
+                    .fill(filled ? blue.opacity(over ? 0.8 : 1) : .primary.opacity(over ? 0.2 : 0.09)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { over = $0 }
+    }
+}
+
+private struct SetupView: View {
+    @ObservedObject var m: Model
+    @FocusState private var focus: Field?
+    @State private var missing = false
+    enum Field { case name, minutes }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            TextField("Task name", text: $m.draft, prompt: Text(missing ? "Name the task first" : "What's the one thing?").foregroundStyle(.secondary))
+                .textFieldStyle(.plain).font(.system(size: 15, weight: .medium))
+                .focused($focus, equals: .name)
+                .onSubmit { m.submit() }
+            HStack(spacing: 5) {
+                ForEach(Model.presets, id: \.min) { p in
+                    Chip(title: "\(p.min)", filled: p.min == selected) { m.submit(minutes: p.min) }
+                        .help("\(p.min) min: \(p.hint)")
+                        .accessibilityLabel("Start \(p.min) minutes, \(p.hint)")
+                }
+                TextField("Custom minutes", text: $m.customMinutes, prompt: Text("min").foregroundStyle(.secondary))
+                    .textFieldStyle(.plain).multilineTextAlignment(.center)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .frame(width: 42, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.25)))
+                    .focused($focus, equals: .minutes)
+                    .onSubmit { m.submit(minutes: Int(m.customMinutes).flatMap { (1...maxMinutes).contains($0) ? $0 : nil }) }
+                    .onChange(of: m.customMinutes) { _, v in
+                        let clean = String(v.filter { ("0"..."9").contains($0) }.prefix(3))
+                        if clean != v { m.customMinutes = clean }
+                    }
+                    .help("Any length in minutes, then Return")
+            }
+        }
+        .padding(.horizontal, 13)
+        .onAppear { DispatchQueue.main.async { focus = .name } }
+        .onExitCommand { m.setup = false }
+        .onChange(of: m.nudgeName) { missing = true; focus = .name }
+    }
+
+    /// The chip Return will start.
+    private var selected: Int? { parseEntry(m.draft).minutes ?? Int(m.customMinutes) ?? m.lastMinutes }
+}

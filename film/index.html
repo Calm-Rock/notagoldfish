@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=1920, height=1080"><title>Not A Goldfish, the film</title>
+<script src="assets/gsap.min.js"></script><script src="assets/fish.js"></script>
+<style>
+@font-face{font-family:'Familjen';src:url('assets/fonts/FamiljenGrotesk.ttf');font-weight:400 700}
+/* San Francisco is Apple's and is not included. To render, copy both files from /System/Library/Fonts on a Mac. */
+@font-face{font-family:'UI';src:url('assets/fonts/SFNS.ttf');font-weight:100 900}
+@font-face{font-family:'UIR';src:url('assets/fonts/SFNSRounded.ttf');font-weight:100 900}
+:root{--paper:#F3F5F0;--water:#E2EAE5;--mist:#CFDBD5;--ink:#16211F;--soft:#5F706B;--fish:#F0682B;--blue:#3D8FF2;--coral:#F26152}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:var(--paper)}
+#root{position:relative;width:1920px;height:1080px;overflow:hidden;background:var(--paper);color:var(--ink);font-family:'UI',sans-serif}
+.clip,.full{position:absolute;left:0;top:0;width:1920px;height:1080px}
+.full{overflow:visible}
+svg.full{pointer-events:none}
+.at{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+.c{position:absolute;transform:translate(-50%,-50%)}
+.say{position:absolute;left:0;width:1920px;text-align:center;font-family:'Familjen';font-weight:600;font-size:104px;letter-spacing:-.03em;line-height:1.05;white-space:nowrap}
+.win{position:absolute;background:#FBFCFA;border-radius:16px;box-shadow:0 2px 0 #fff inset,0 14px 34px rgba(22,33,31,.13),0 0 0 1px rgba(22,33,31,.07);overflow:hidden}
+.bar{height:46px;background:#EBEFEC;display:flex;align-items:center;gap:9px;padding:0 16px;font-size:20px;font-weight:600;color:#3B4A46;white-space:nowrap}
+.bar i{width:12px;height:12px;border-radius:50%;background:#C6D0CB;flex:none}.bar b{margin-left:8px;font-weight:600}
+.win u{position:absolute;display:block;background:#E3E9E5;border-radius:7px}
+/* the app */
+.glass{background:rgba(252,253,251,.82);box-shadow:0 0 0 1.5px rgba(255,255,255,.95) inset,0 22px 60px rgba(22,33,31,.16),0 2px 8px rgba(22,33,31,.06)}
+.rb{position:absolute;border-radius:50%}
+.dial{width:500px;height:500px;border-radius:50%}
+.dial .t{position:absolute;left:0;width:100%;top:122px;height:60px;text-align:center;font-weight:600;font-size:40px;letter-spacing:-.005em}
+.dial .n{position:absolute;left:0;width:100%;top:190px;text-align:center;font-family:'UIR';font-weight:600;font-size:82px;font-variant-numeric:tabular-nums;line-height:96px}
+.btns{position:absolute;left:0;width:100%;top:306px;display:flex;gap:13px;justify-content:center}
+.btns span{width:87px;height:87px;border-radius:50%;background:rgba(22,33,31,.1);display:grid;place-items:center}
+.btns svg{width:38px;height:38px}
+.box{width:1000px;height:270px;border-radius:78px}
+.box .q{position:absolute;left:44px;top:42px;font-size:50px;font-weight:500;white-space:nowrap}
+.chips{position:absolute;left:42px;top:142px;width:916px;display:flex;gap:16px}
+.chips span{flex:1;height:84px;border-radius:26px;background:rgba(22,33,31,.085);display:grid;place-items:center;font-size:39px;font-weight:600}
+.chips span:last-child{flex:0 0 134px;background:none;box-shadow:0 0 0 2px rgba(22,33,31,.25) inset;color:#7b8985}
+.talk{width:960px;height:192px;border-radius:96px}
+.talk p{position:absolute;left:184px;top:0;line-height:192px;font-size:52px;font-weight:500;white-space:nowrap}
+.key{width:230px;height:170px;border-radius:30px;background:#FBFCFA;font-size:33px;font-weight:500;color:var(--soft)}
+.key b{position:absolute;right:28px;top:22px;font-size:52px;font-weight:500;color:var(--ink)}.key em{position:absolute;left:28px;bottom:22px;font-style:normal}
+#mac{position:absolute;left:0;top:0;width:1520px;height:855px;border-radius:30px;background:linear-gradient(170deg,#DCE7E2,#C4D4CD);box-shadow:0 0 0 12px #16211F,0 40px 90px rgba(22,33,31,.22);overflow:hidden}
+#menu{position:absolute;left:0;top:0;width:100%;height:38px;background:rgba(255,255,255,.62);font-size:20px;font-weight:500;line-height:38px;padding-left:26px}
+#menu .m{position:absolute;right:28px;top:0;font-variant-numeric:tabular-nums}
+#menu .m svg{width:20px;height:20px;vertical-align:-3px;margin-right:9px}
+.tabs{height:50px;background:#E3E9E5;display:flex;gap:6px;padding:8px 10px 0}
+.tab{width:128px;height:42px;border-radius:11px 11px 0 0;background:#F1F4F1;font-size:17px;font-weight:500;line-height:42px;padding-left:14px;color:#4A5A55;overflow:hidden;white-space:nowrap}
+.tab.on{background:#FBFCFA;color:var(--ink)}
+.name{font-family:'Familjen';font-weight:600;letter-spacing:-.035em;white-space:nowrap}
+</style></head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="49" data-width="1920" data-height="1080">
+  <div id="film" class="clip" data-start="0" data-duration="49" data-track-index="0">
+    <svg id="water" class="full" viewBox="0 0 1920 1080"></svg>
+    <div id="goal" class="at"></div>
+    <div id="pile" class="full"></div>
+    <div id="desk" class="full"></div>
+    <svg id="ringsvg" class="full" viewBox="0 0 1920 1080"></svg>
+    <div id="app" class="full"></div>
+    <div id="words" class="full"></div>
+    <svg id="cursor" class="at" width="60" height="76" viewBox="0 0 30 38"><path d="M3 2v27l7-6 4.6 11 5.2-2.2L15.200 21H25z" fill="#16211F" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
+  </div>
+  <audio id="score" data-start="0" data-duration="49" data-track-index="1" data-volume="1" src="assets/score.wav"></audio>
+</div>
+<script src="film.js"></script>
+</body></html>

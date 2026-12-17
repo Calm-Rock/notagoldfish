@@ -1,0 +1,6 @@
+.DS_Store
+.vercel
+node_modules
+film/renders
+film/*.wav
+film/assets/fonts/SFNS*.ttf
