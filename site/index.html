@@ -640,19 +640,35 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
       if (s > 0) t.style.setProperty('--dur', Math.max(6, s) + 's')
     })
     // play only the shown clip, only while the tour is on screen; nothing loads before then
+    // GIF fallback: if the browser refuses muted autoplay (Safari in Low Power Mode), show the same clip as an animated image
+    let gif = false
+    function toGif() {
+      if (gif) return; gif = true
+      clips.forEach(c => { if (!c) return; c.pause(); const img = document.createElement('img'); img.className = 'clip'; img.alt = c.getAttribute('aria-label') || ''; img.dataset.src = c.currentSrc.replace(/\.mp4$/, '.webp') || c.getAttribute('src').replace(/\.mp4$/, '.webp'); img.src = c.poster; c.replaceWith(img); c.gifImg = img })
+      play()
+    }
     function play() {
       const live = inView && !document.hidden
       tabs.forEach((t, k) => {
         const clip = clips[k]; if (!clip) return
         const on = t.getAttribute('aria-selected') === 'true'
+        if (gif) {
+          const img = clip.gifImg
+          if (on && live && (fresh || img.src.indexOf('.webp') < 0)) { img.src = img.dataset.src + (fresh ? '#' + Date.now() : ''); fresh = false }
+          return
+        }
         if (on && live) {
           try {
             if (fresh) { clip.currentTime = 0; fresh = false }
-            const p = clip.play(); if (p && p.catch) p.catch(() => {})
+            const p = clip.play(); if (p && p.catch) p.catch(e => { if (e && e.name === 'NotAllowedError') toGif() })
           } catch (e) {}
         } else if (!clip.paused) clip.pause()
       })
     }
+    // once a clip has data, start it if it should be playing (covers slow networks)
+    clips.forEach((c, k) => { if (c) c.addEventListener('canplay', () => { if (!gif && c.paused && inView && !document.hidden && tabs[k].getAttribute('aria-selected') === 'true') play() }) })
+    // fetch this tour's clips (about 1 MB in all) a little before it scrolls into view, so switching tabs is instant
+    function warm() { clips.forEach(c => { if (c && c.preload !== 'auto') { c.preload = 'auto'; if (c.readyState === 0 && c.paused) c.load() } }) }
     function pick(i, byUser) {
       tabs.forEach((t, k) => {
         const on = k === i
@@ -683,7 +699,9 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
         tour.classList.toggle('away', !inView)
         play()
       }), { threshold: 0.35 }).observe(tour)
-    }
+      const near = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { near.disconnect(); warm() } }, { rootMargin: '900px 0px' })
+      near.observe(tour)
+    } else warm()
     document.addEventListener('visibilitychange', play)
     play()
   })
