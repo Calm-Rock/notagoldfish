@@ -195,7 +195,6 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
 
 @media (prefers-reduced-motion:reduce){
   .drift{animation:none}
-  .bar{display:none}
   *,*::before,*::after{transition:none!important}
 }
 </style>
@@ -301,8 +300,8 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
         <button class="tab" role="tab" id="t-alarm" aria-controls="p-alarm" aria-selected="false" tabindex="-1"><span class="t-h">It won’t let you forget.</span><span class="t-p">At zero the ring opens up and rings, and keeps coming back until you answer.</span><i class="bar"></i></button>
       </div>
       <div class="stage">
-        <figure class="pane shot on" role="tabpanel" id="p-setup" aria-labelledby="t-setup"><video class="clip" src="clips/setup.mp4" poster="clips/setup.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="7" aria-label="The task box: Write the report is typed, 25 is picked, and the ring starts counting down."></video></figure>
-        <figure class="pane shot" role="tabpanel" id="p-dial" aria-labelledby="t-dial"><video class="clip" src="clips/dial.mp4" poster="clips/dial.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="8" aria-label="The floating ring on screen shows the task Write the report and the time left, 24:58."></video></figure>
+        <figure class="pane shot on" role="tabpanel" id="p-setup" aria-labelledby="t-setup"><video class="clip" src="clips/setup.mp4" poster="clips/setup.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="7" aria-label="The task box: Write the report is typed, 25 is picked, and the ring starts counting down."></video></figure>
+        <figure class="pane shot" role="tabpanel" id="p-dial" aria-labelledby="t-dial"><video class="clip" src="clips/dial.mp4" poster="clips/dial.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="8" aria-label="The floating ring on screen shows the task Write the report and the time left, 24:58."></video></figure>
         <figure class="pane shot dark" role="tabpanel" id="p-focus" aria-labelledby="t-focus">
           <div class="art"><svg id="focus-art" data-anim="focus" viewBox="0 0 720 360" role="img" aria-label="The goldfish calm inside a ring, with grey windows kept outside it.">
             <g fill="#22322E"><rect x="56" y="52" width="150" height="100" rx="10"/><rect x="92" y="212" width="120" height="96" rx="10"/><rect x="506" y="40" width="140" height="92" rx="10"/><rect x="492" y="200" width="170" height="112" rx="10"/></g>
@@ -312,8 +311,8 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
             <g id="focus-fish"></g>
           </svg></div>
         </figure>
-        <figure class="pane shot" role="tabpanel" id="p-voice" aria-labelledby="t-voice"><video class="clip" src="clips/voice.mp4" poster="clips/voice.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="10" aria-label="The right Option key is held and the voice panel shows: Give me 10 more minutes."></video></figure>
-        <figure class="pane shot" role="tabpanel" id="p-alarm" aria-labelledby="t-alarm"><video class="clip" src="clips/alarm.mp4" poster="clips/alarm.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="10" aria-label="The ring reaches zero and opens up in warm colours, showing Write the report and +0:02."></video></figure>
+        <figure class="pane shot" role="tabpanel" id="p-voice" aria-labelledby="t-voice"><video class="clip" src="clips/voice.mp4" poster="clips/voice.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="10" aria-label="The right Option key is held and the voice panel shows: Give me 10 more minutes."></video></figure>
+        <figure class="pane shot" role="tabpanel" id="p-alarm" aria-labelledby="t-alarm"><video class="clip" src="clips/alarm.mp4" poster="clips/alarm.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="10" aria-label="The ring reaches zero and opens up in warm colours, showing Write the report and +0:02."></video></figure>
       </div>
     </div>
   </section>
@@ -330,11 +329,11 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
         <button class="tab" role="tab" id="t-recap" aria-controls="p-recap" aria-selected="false" tabindex="-1"><span class="t-h">The day, in one card.</span><span class="t-p">Each evening: what you finished, what’s open, what you parked. Pick one thing for tomorrow and it’s waiting in the morning.</span><i class="bar"></i></button>
       </div>
       <div class="stage">
-        <figure class="pane shot on" role="tabpanel" id="p-resume" aria-labelledby="t-resume"><video class="clip" src="clips/resume.mp4" poster="clips/resume.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="10" aria-label="A task is picked back up and the ring leaves a note: Where you left it. Last: Pages: Q3 report, page 4."></video></figure>
-        <figure class="pane shot" role="tabpanel" id="p-later" aria-labelledby="t-later"><video class="clip" src="clips/later.mp4" poster="clips/later.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="8" aria-label="A card titled 2 things you parked lists Pay the hosting bill and Call the bank, each with a Start button."></video></figure>
-        <figure class="pane shot" role="tabpanel" id="p-estimate" aria-labelledby="t-estimate"><video class="clip" src="clips/estimate.mp4" poster="clips/estimate.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="8" aria-label="Write report is typed in the task box and it says Usually takes you 41 min, with a button Use 41."></video></figure>
-        <figure class="pane shot" role="tabpanel" id="p-drift" aria-labelledby="t-drift"><video class="clip" src="clips/drift.mp4" poster="clips/drift.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="13" aria-label="A report being written, then a video site opens. After a while the ring asks: Still on Write the report? 3 min on YouTube. Then it is back to the report."></video><span class="sped">Sped up</span></figure>
-        <figure class="pane shot" role="tabpanel" id="p-recap" aria-labelledby="t-recap"><video class="clip" src="clips/recap.mp4" poster="clips/recap.jpg" width="1200" height="900" muted loop playsinline preload="none" data-dur="7" aria-label="An evening card: Today, 2h 30m focused. Done: Inbox, Write the report, Fix the login bug. Not finished: Plan the launch, with a First tomorrow button."></video></figure>
+        <figure class="pane shot on" role="tabpanel" id="p-resume" aria-labelledby="t-resume"><video class="clip" src="clips/resume.mp4" poster="clips/resume.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="10" aria-label="A task is picked back up and the ring leaves a note: Where you left it. Last: Pages: Q3 report, page 4."></video></figure>
+        <figure class="pane shot" role="tabpanel" id="p-later" aria-labelledby="t-later"><video class="clip" src="clips/later.mp4" poster="clips/later.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="8" aria-label="A card titled 2 things you parked lists Pay the hosting bill and Call the bank, each with a Start button."></video></figure>
+        <figure class="pane shot" role="tabpanel" id="p-estimate" aria-labelledby="t-estimate"><video class="clip" src="clips/estimate.mp4" poster="clips/estimate.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="8" aria-label="Write report is typed in the task box and it says Usually takes you 41 min, with a button Use 41."></video></figure>
+        <figure class="pane shot" role="tabpanel" id="p-drift" aria-labelledby="t-drift"><video class="clip" src="clips/drift.mp4" poster="clips/drift.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="13" aria-label="A report being written, then a video site opens. After a while the ring asks: Still on Write the report? 3 min on YouTube. Then it is back to the report."></video><span class="sped">Sped up</span></figure>
+        <figure class="pane shot" role="tabpanel" id="p-recap" aria-labelledby="t-recap"><video class="clip" src="clips/recap.mp4" poster="clips/recap.jpg" width="1200" height="900" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" data-dur="7" aria-label="An evening card: Today, 2h 30m focused. Done: Inbox, Write the report, Fix the login bug. Not finished: Plan the launch, with a First tomorrow button."></video></figure>
       </div>
     </div>
   </section>
@@ -642,11 +641,10 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
     })
     // play only the shown clip, only while the tour is on screen; nothing loads before then
     function play() {
-      const live = inView && !reduced && !document.hidden
+      const live = inView && !document.hidden
       tabs.forEach((t, k) => {
         const clip = clips[k]; if (!clip) return
         const on = t.getAttribute('aria-selected') === 'true'
-        clip.controls = on && reduced
         if (on && live) {
           try {
             if (fresh) { clip.currentTime = 0; fresh = false }
@@ -676,9 +674,8 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
         e.preventDefault(); pick(k, true); tabs[k].focus()
       })
       const bar = t.querySelector('.bar')
-      if (bar) bar.addEventListener('animationend', () => { if (!user && !reduced) pick((i + 1) % tabs.length) })
+      if (bar) bar.addEventListener('animationend', () => { if (!user) pick((i + 1) % tabs.length) })
     })
-    if (reduced) tour.classList.add('still')
     if ('IntersectionObserver' in window) {
       tour.classList.add('away')
       new IntersectionObserver(es => es.forEach(e => {
