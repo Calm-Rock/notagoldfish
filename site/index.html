@@ -135,6 +135,27 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
 }
 
 /* facts */
+/* memory */
+.memory{padding-block:clamp(40px,6vw,96px) clamp(96px,12vw,180px)}
+.memory h2{font-size:clamp(2.25rem,1rem + 4vw,5.25rem);max-width:14ch}
+.memory h2 span{color:var(--fish)}
+.mem-lede{margin-top:clamp(20px,2.4vw,32px);max-width:38ch;color:var(--soft);font-size:clamp(1.125rem,1rem + .5vw,1.4rem)}
+.mem-grid{margin-top:clamp(48px,7vw,112px);display:grid;gap:clamp(56px,7vw,104px) clamp(24px,4vw,64px)}
+.mem-item h3{margin-top:24px;font-size:clamp(1.5rem,1.1rem + 1.2vw,2.25rem);line-height:1.08}
+.mem-item p{margin-top:12px;color:var(--soft);max-width:38ch}
+.mem .shot{aspect-ratio:4/3}
+.mem .shot img{width:100%}
+.nudge{position:absolute;inset:0;display:grid;place-items:center;padding:24px}
+.nudge p{display:flex;align-items:center;gap:14px;max-width:92%;padding:16px 24px 16px 16px;border-radius:999px;background:#F7F9F6;box-shadow:0 10px 30px rgba(22,33,31,.12);font-weight:600;font-size:clamp(.95rem,.8rem + .5vw,1.15rem);line-height:1.3}
+.nudge i{flex:none;width:30px;height:30px;border-radius:50%;background:conic-gradient(#5DADEC,#B26BF0,#F25C8F,#F7A64A,#E9D84A,#5BD18B,#5DADEC);-webkit-mask:radial-gradient(circle,transparent 9px,#000 10px);mask:radial-gradient(circle,transparent 9px,#000 10px)}
+.mem-private{margin-top:clamp(48px,6vw,88px);padding-top:clamp(24px,3vw,40px);border-top:1px solid var(--mist);color:var(--soft);max-width:60ch}
+.mem-private strong{color:var(--ink);font-weight:600}
+@media (min-width:900px){
+  .mem-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mem-grid .mem-item:nth-child(even){margin-top:clamp(64px,9vw,160px)}
+  .mem-wide{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(40px,6vw,96px);align-items:center;margin-top:0!important}
+  .mem-wide h3{margin-top:0}
+}
 .facts{border-top:1px solid var(--mist);padding-block:clamp(28px,4vw,48px) clamp(96px,12vw,180px)}
 .facts ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:10px clamp(24px,4vw,64px);font-size:clamp(1.0625rem,1rem + .4vw,1.375rem)}
 
@@ -305,6 +326,41 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
         </div>
         <figure class="shot"><img src="img/app-alarm.png" width="1120" height="840" loading="lazy" decoding="async" alt="The ring at zero, opened up in warm colours, showing “Write the report” and +0:02."></figure>
       </article>
+  </section>
+
+  <section class="memory mem wrap" aria-labelledby="mem-h">
+    <h2 id="mem-h">A goldfish that <span>remembers.</span></h2>
+    <p class="mem-lede">It keeps a small memory of how you work, and uses it to bring you back to the one thing.</p>
+    <div class="mem-grid">
+      <article class="mem-item">
+        <figure class="shot"><img src="img/mem-resume.png" width="1120" height="840" loading="lazy" decoding="async" alt="A note from the ring: “Where you left it. Last: Pages: Q3 report, page 4”."></figure>
+        <h3>Where was I?</h3>
+        <p>Pick a task back up and it reopens the tabs and files you had open, then tells you the last thing you were looking at. Or just ask: “where was I?”</p>
+      </article>
+      <article class="mem-item">
+        <figure class="shot"><img src="img/mem-later.png" width="1120" height="840" loading="lazy" decoding="async" alt="A card titled “2 things you parked”, with Pay the hosting bill and Call the bank, each with a Start button."></figure>
+        <h3>Parked, not lost.</h3>
+        <p>Say “later, pay the hosting bill” in the middle of a task. It stays out of the way until your break, then hands it back, ready to start.</p>
+      </article>
+      <article class="mem-item">
+        <figure class="shot"><img src="img/mem-estimate.png" width="1120" height="840" loading="lazy" decoding="async" alt="The task box with “Write report” typed and the line “Usually takes you 41 min”, with a button “Use 41”."></figure>
+        <h3>Honest estimates.</h3>
+        <p>It learns how long your tasks really take. Plan 25 minutes for something that always takes you 40, and it says so before you start.</p>
+      </article>
+      <article class="mem-item">
+        <figure class="shot"><div class="nudge"><p><i></i>Still on Write the report? 6 min on YouTube.</p></div></figure>
+        <h3>A nudge when you drift.</h3>
+        <p>Five minutes in an app the task never used, or three on YouTube, and the ring quietly asks if you’re still on it. Nothing is blocked.</p>
+      </article>
+      <article class="mem-item mem-wide">
+        <figure class="shot"><img src="img/mem-recap.png" width="1120" height="840" loading="lazy" decoding="async" alt="An evening card: Today, 2h 30m focused. Done: Inbox, Write the report, Fix the login bug. Not finished: Plan the launch, with a First tomorrow button. Parked: Pay the hosting bill. Drifted most to YouTube, 6 min."></figure>
+        <div>
+          <h3>The day, in one card.</h3>
+          <p>In the evening: what you finished, what’s still open, what you parked and where your attention went. Pick one thing to start with tomorrow, and it’s waiting for you in the morning.</p>
+        </div>
+      </article>
+    </div>
+    <p class="mem-private"><strong>The memory never leaves your Mac.</strong> It’s one small file in your Library. No account, no cloud, no AI service. It reads only what macOS already lets it, and asks for nothing new.</p>
   </section>
 
   <section class="facts wrap" aria-label="Requirements">

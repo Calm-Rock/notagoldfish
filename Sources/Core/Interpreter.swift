@@ -11,6 +11,8 @@ enum Command: Equatable {
     case rest(Int?)
     case later(String)                       // a stray thought to keep for after the task
     case nothing                             // "no", "never mind"
+    case whereWasI                           // "where was I?"
+    case recap                               // "how did today go?"
 }
 
 private func sub(_ s: String, _ pattern: String, _ with: String) -> String {
@@ -52,6 +54,8 @@ func interpret(_ raw: String, active: Bool) -> Command {
         let note = text[r.upperBound...]
         return .later(note.prefix(1).uppercased() + note.dropFirst())
     }
+    if matches(text, "(?:so |okay |ok )?(?:where (?:was|were) (?:i|we)|what was i (?:doing|working on|on)|where did i (?:leave off|stop|leave it)|pick up where i left off|take me back)(?: (?:on|with) (?:it|this|that|the task))?") { return .whereWasI }
+    if matches(text, "(?:show (?:me )?)?(?:today's |the |my )?(?:daily )?recap|how (?:did|was) (?:my )?(?:today|the day|my day)(?: go)?|what did i (?:do|get done|finish) today|show (?:me )?(?:my )?day") { return .recap }
     if active {     // the recogniser often hears "increase" as "increased" or "in Greece"
         text = sub(text, "^(\(polite))(?:in (?:greece|grease|crease)|increas(?:ed|es|ing))\\b", "$1increase")
         text = sub(text, "^(\(polite))(?:(?:the|de|di) crease|decreas(?:ed|es|ing))\\b", "$1decrease")

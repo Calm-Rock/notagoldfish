@@ -22,7 +22,7 @@ struct PillView: View {
 
     static func size(_ m: Model) -> NSSize {
         if m.talk != nil { return NSSize(width: 300 + margin * 2, height: 60 + margin * 2) }
-        if m.setup { return NSSize(width: 312 + margin * 2, height: 84 + margin * 2) }
+        if m.setup { return NSSize(width: 312 + margin * 2, height: (m.hint == nil ? 84 : 110) + margin * 2) }
         let d = m.dialShown ? dial + margin * 2 : dot + dotMargin * 2
         return NSSize(width: d, height: d)
     }
@@ -197,11 +197,25 @@ private struct SetupView: View {
                     }
                     .help("Any length in minutes, then Return")
             }
+            if let hint = m.hint {
+                Button { m.submit(minutes: hint.minutes) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 11, weight: .semibold))
+                        Text(hint.text).font(.system(size: 12, weight: .medium))
+                        Spacer(minLength: 4)
+                        Text("Use \(hint.minutes)").font(.system(size: 12, weight: .semibold)).foregroundStyle(blue)
+                    }
+                    .foregroundStyle(.secondary).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("From your own finished tasks. Click to start with \(hint.minutes) minutes.")
+            }
         }
         .padding(.horizontal, 13)
         .onAppear { DispatchQueue.main.async { focus = .name } }
         .onExitCommand { m.setup = false }
         .onChange(of: m.nudgeName) { missing = true; focus = .name }
+        .onChange(of: m.hint?.minutes) { m.onLayout?() }
     }
 
     /// The chip Return will start.

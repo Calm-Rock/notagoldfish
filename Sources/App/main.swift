@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Carbon.HIToolbox
 import ServiceManagement
+import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -16,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastWord = Date(), handsFree = false
     private var lastFront: NSRunningApplication?
     private var focus: FocusGuard!
+    private var companion: Companion!
+    private var card: CardPanel?
     private var laterBefore = 0, sayTurn = 0
     private let testSuite = ProcessInfo.processInfo.environment["ONETASK_SUITE"]
 
@@ -49,6 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.say(message, icon: "lock.fill")
         }
         model.onChange = { [weak self] in self?.timerChanged() }
+        companion = Companion(model: model) { [weak self] message, icon in
+            guard let self, !self.talking, !self.model.setup else { return }
+            self.say(message, icon: icon)
+        }
+        companion.locked = { [weak self] in self?.focus.locked ?? false }
+        companion.showLater = { [weak self] notes, task in self?.showLater(notes, task: task) }
+        companion.showRecap = { [weak self] r in self?.showRecap(r) }
+        for n in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.offerTomorrow() }
+            }
+        }
         laterBefore = model.later.count
         // Ask once, up front, rather than in the middle of the first locked task.
         if testSuite == nil, focus.enabled, !FirefoxTabs.allowed, !defaults.bool(forKey: "askedAccessibility"),
@@ -58,19 +73,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated { if let app, app != .current { self?.lastFront = app; self?.focus.activated(app) } }
+            MainActor.assumeIsolated { if let app, app != .current { self?.lastFront = app; self?.focus.activated(app); self?.companion.activated(app) } }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnhideApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { if let app { self?.focus.unhidden(app) } }
         }
         NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.refreshToday() }
+            MainActor.assumeIsolated { self?.model.refreshToday(); self?.offerTomorrow() }
         }
 
         if testSuite == nil, !defaults.bool(forKey: "launchedBefore") {
             defaults.set(true, forKey: "launchedBefore")
             try? SMAppService.mainApp.register()
+        } else if testSuite == nil, !defaults.bool(forKey: "loginOff"), SMAppService.mainApp.status != .enabled {
+            try? SMAppService.mainApp.register()       // the app was renamed or moved: keep opening at login
         }
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--start"), args.count > i + 2, let s = Double(args[i + 2]) {
@@ -87,8 +104,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 do { try listener.start(file: URL(fileURLWithPath: args[i + 1])); stopTalking() } catch { print("failed:", error) }
             }
         }
+        if args.contains("--places") {      // for testing: counts only, never contents
+            let snap = Places.capture(apps: [Places.firefox, Places.chrome], front: Places.firefox)
+            print("accessibility:", AXIsProcessTrusted(), "firefox tabs (front window):", Places.firefoxTabs(allWindows: false).count,
+                  "all:", Places.firefoxTabs(allWindows: true).count, "snapshot tabs:", snap.tabs.count, "files:", snap.files.count, "last:", snap.last != nil)
+            exit(0)
+        }
         if args.contains("--mic-status") { print("microphone:", AVCaptureDevice.authorizationStatus(for: .audio).rawValue); exit(0) }   // 3 = allowed
+        if let i = args.firstIndex(of: "--draft"), args.count > i + 1 { model.draft = args[i + 1] }
         if args.contains("--setup") { panel.open() }
+        if args.contains("--recap") { showRecap(companion.todayRecap()) }
+        if args.contains("--later") { showLater(model.later, task: model.core.task) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.offerTomorrow() }
+    }
+
+    func applicationWillTerminate(_ n: Notification) { companion?.willQuit() }
+
+    // MARK: Memory cards
+
+    private func showCard<V: View>(_ view: V) {
+        card?.close()
+        let c = CardPanel(view, near: panel.frame)
+        card = c
+        c.show()
+    }
+
+    private func showLater(_ notes: [String], task: String) {
+        guard !notes.isEmpty else { return }
+        showCard(LaterCard(notes: notes, task: task, start: { [weak self] n in
+            guard let self else { return }
+            self.card?.close()
+            if self.model.core.phase == .idle { self.model.draft = n; self.panel.open() } else { self.model.start(task: n, minutes: self.model.lastMinutes) }
+        }, remove: { [weak self] n in
+            guard let self else { return }
+            var all = self.model.later
+            if let i = all.firstIndex(of: n) { all.remove(at: i); self.model.later = all }
+            self.laterBefore = all.count
+        }, close: { [weak self] in self?.card?.close() }))
+    }
+
+    private func showRecap(_ r: Recap) {
+        let day = DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .none)
+        showCard(RecapCard(recap: r, day: day, tomorrow: { [weak self] t in
+            self?.model.defaults.set(t, forKey: "tomorrowTask")
+            self?.model.defaults.set(Self.today, forKey: "tomorrowSetOn")
+        }, close: { [weak self] in self?.card?.close() }))
+    }
+
+    private static var today: String { DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none) }
+
+    /// The morning after a recap: the task picked to start with is waiting in the entry box.
+    private func offerTomorrow() {
+        let d = model.defaults
+        guard let t = d.string(forKey: "tomorrowTask"), let on = d.string(forKey: "tomorrowSetOn"), on != Self.today else { return }
+        d.removeObject(forKey: "tomorrowTask"); d.removeObject(forKey: "tomorrowSetOn")
+        guard model.core.phase == .idle else { return }
+        model.draft = t
+        say("Start with: \(t). It's waiting in the box.", icon: "sunrise")
     }
 
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool { panel.open(under: ringHidden ? underIcon : nil); return false }
@@ -165,7 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .setLeft(let m): if phase != .idle { model.setLeft(minutes: m) }
         case .setTotal(let m): if phase != .idle { model.setTotal(minutes: m) }
         case .rest(let m): if !model.isRest || phase == .idle { model.startBreak(minutes: m) }
-        case .later(let note): model.later.append(note); say("Saved for later: \(note)"); return
+        case .later(let note): model.later.append(note); companion.parked(note); say("Saved for later: \(note)"); return
+        case .whereWasI: companion.whereWasI(); return
+        case .recap: showRecap(companion.todayRecap()); return
         case .nothing: break
         }
         switch c {      // show what the change came to
@@ -191,9 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func timerChanged() {
         focus.update(front: NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 } ?? lastFront)
         guard model.core.phase == .idle || model.isRest else { return }
-        let count = model.later.count
-        if count > laterBefore { DispatchQueue.main.async { self.say("\(count) saved for later. Right-click the ring to see them.") } }
-        laterBefore = count
+        laterBefore = model.later.count
     }
 
     // MARK: Ring and menu bar
@@ -413,6 +485,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             submenu(menu, "Start Again", sub)
         }
+        let places = companion.placesToGoBack
+        if !places.isEmpty {
+            let sub = NSMenu()
+            for s in places {
+                let detail = s.snapshot?.last.map { $0.count > 40 ? String($0.prefix(39)) + "…" : $0 } ?? "\(s.snapshot?.tabs.count ?? 0) tabs"
+                item(sub, "\(s.task)  ·  \(detail)") { m.start(task: s.task, minutes: max(1, s.planned)) }
+            }
+            submenu(menu, "Where Was I?", sub)
+        }
+        item(menu, "Today’s Recap…") { [weak self] in self.map { $0.showRecap($0.companion.todayRecap()) } }
         let later = m.later
         if !later.isEmpty {
             let sub = NSMenu()
@@ -438,14 +520,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             submenu(menu, "Apps for This Task", sub)
         }
+        let mem = NSMenu()
+        item(mem, "Reopen Tabs and Files", on: m.defaults.object(forKey: "reopen") as? Bool ?? true) {
+            m.defaults.set(!(m.defaults.object(forKey: "reopen") as? Bool ?? true), forKey: "reopen")
+        }
+        item(mem, "Drift Check", on: companion.driftCheck) { [weak self] in self?.companion.driftCheck.toggle() }
+        item(mem, "Evening Recap at 6 PM", on: companion.recapHour != nil) { [weak self] in
+            guard let c = self?.companion else { return }
+            c.recapHour = c.recapHour == nil ? 18 : nil
+        }
+        submenu(menu, "Memory", mem)
         item(menu, ringHidden ? "Show Floating Ring" : "Hide Floating Ring") { [weak self] in self?.ringHidden.toggle() }
         let sounds = NSMenu()
         for s in Model.sounds + ["None"] { item(sounds, s, on: s == m.soundName) { m.soundName = s } }
         submenu(menu, "Alarm Sound", sounds)
         item(menu, "Open at Login", on: SMAppService.mainApp.status == .enabled) {
             do {
-                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-                else { try SMAppService.mainApp.register() }
+                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister(); m.defaults.set(true, forKey: "loginOff") }
+                else { try SMAppService.mainApp.register(); m.defaults.set(false, forKey: "loginOff") }
             } catch { SMAppService.openSystemSettingsLoginItems() }
         }
         if FileManager.default.fileExists(atPath: Model.historyURL.path) {

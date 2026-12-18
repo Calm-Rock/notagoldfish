@@ -1,0 +1,250 @@
+import AppKit
+
+/// The memory layer. Remembers every focus session, where it was left, what was parked and what pulled you away,
+/// and uses it: picks a task back up, shows parked thoughts at the break, says how long tasks really take,
+/// notices drifting, and sums up the day. All of it stays in one file on this Mac.
+@MainActor
+final class Companion {
+    private(set) var sessions: [Session] = []
+    private let model: Model
+    private let url: URL
+    private let say: (String, String) -> Void          // message, symbol
+    var showLater: (([String], String) -> Void)?       // notes, task they were parked during
+    var showRecap: ((Recap) -> Void)?
+    var locked: () -> Bool = { false }                  // focus mode decides which apps are allowed
+
+    private var current: Int?                            // index of the open session
+    private var usage: [String: TimeInterval] = [:]      // seconds in each app during this task
+    private var early: [String: TimeInterval] = [:]      // the same, in its first three minutes: the task's own apps
+    private var front: (id: String, since: Date)?
+    private var startedAt = Date()
+    private var drift: (key: String, since: Date)?
+    private var lastNudge = Date.distantPast
+    private var tick: Timer?
+    private var parkedSince = 0
+
+    var driftCheck: Bool {
+        get { model.defaults.object(forKey: "driftCheck") as? Bool ?? true }
+        set { model.defaults.set(newValue, forKey: "driftCheck") }
+    }
+    var recapHour: Int? {      // nil: no automatic recap
+        get { model.defaults.object(forKey: "recapHour") == nil ? 18 : (model.defaults.integer(forKey: "recapHour") < 0 ? nil : model.defaults.integer(forKey: "recapHour")) }
+        set { model.defaults.set(newValue ?? -1, forKey: "recapHour") }
+    }
+
+    init(model: Model, say: @escaping (String, String) -> Void) {
+        self.model = model
+        self.say = say
+        url = Model.historyURL.deletingLastPathComponent().appendingPathComponent("memory.json")
+        load()
+        // A session left open by a quit or crash: carry on if that task is still running, otherwise close it.
+        if let i = sessions.indices.last, sessions[i].outcome == .open {
+            if model.core.phase != .idle, model.core.kind == .focus, model.core.task == sessions[i].task { current = i }
+            else { sessions[i].outcome = .stopped; sessions[i].ended = sessions[i].ended ?? Date(); save() }
+        }
+        model.usualFor = { [weak self] task in self.flatMap { usualMinutes(for: task, in: $0.sessions, now: Date()) } }
+        model.onFocusStart = { [weak self] t, m in self?.began(t, minutes: m) }
+        model.onFocusEnd = { [weak self] how, spent in self?.ended(how, spent: spent) }
+        model.onPauseChange = { [weak self] paused in self?.paused(paused) }
+        tick = Timer.scheduledTimer(withTimeInterval: min(5, max(1, 5 * scale * 4)), repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.every5s() } }
+        if let app = NSWorkspace.shared.frontmostApplication { activated(app) }
+    }
+
+    // MARK: Sessions
+
+    private func began(_ task: String, minutes: Int) {
+        let before = lastPlace(for: task, in: sessions, now: Date())
+        sessions.append(Session(task: task, started: Date(), planned: minutes))
+        current = sessions.count - 1
+        usage = [:]; early = [:]; drift = nil; startedAt = Date()
+        parkedSince = model.later.count
+        if let app = NSWorkspace.shared.frontmostApplication, app != .current { front = (app.bundleIdentifier ?? "", Date()) }
+        save()
+        // Picking a task back up: reopen what it had open. Then, if it matters, how long it usually takes.
+        let usual = estimateNote(chosen: minutes, usual: usualMinutes(for: task, in: Array(sessions.dropLast()), now: Date()))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.model.core.task == task else { return }
+            if let snap = before?.snapshot, self.model.defaults.object(forKey: "reopen") as? Bool ?? true {
+                let r = Places.reopen(snap)
+                var told = [String]()
+                if r.tabs > 0 { told.append("\(r.tabs) tab\(r.tabs == 1 ? "" : "s")") }
+                if r.files > 0 { told.append("\(r.files) file\(r.files == 1 ? "" : "s")") }
+                let last = snap.last.map { " Last: \($0)" } ?? ""
+                if !told.isEmpty || !last.isEmpty {
+                    self.say(told.isEmpty ? "Where you left it.\(last)" : "Reopened \(told.joined(separator: " and ")).\(last)", "arrow.uturn.backward")
+                    if let usual { DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { if self.model.core.task == task { self.say(usual + ".", "clock.arrow.circlepath") } } }
+                    return
+                }
+            }
+            if let usual { self.say(usual + ".", "clock.arrow.circlepath") }
+        }
+    }
+
+    private func ended(_ how: Outcome, spent: Int) {
+        guard let i = current, sessions.indices.contains(i) else { return }
+        noteFront()
+        sessions[i].outcome = how
+        sessions[i].spent = spent
+        sessions[i].ended = Date()
+        sessions[i].snapshot = snapshot()
+        closeDrift()
+        current = nil
+        save()
+        // The break is the right time for what was put aside.
+        let parked = sessions[i].parked
+        if (how == .done || how == .rested), !parked.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showLater?(self?.model.later ?? parked, self?.sessions[i].task ?? "") }
+        }
+    }
+
+    private func paused(_ paused: Bool) {
+        guard let i = current else { return }
+        noteFront()
+        if paused { sessions[i].snapshot = snapshot(); closeDrift(); save() }
+        else if let snap = sessions[i].snapshot, model.defaults.object(forKey: "reopen") as? Bool ?? true {
+            let r = Places.reopen(snap)        // closed during the pause: bring it back
+            if r.tabs + r.files > 0 { say("Reopened what you had open.", "arrow.uturn.backward") }
+        }
+    }
+
+    /// Called for every "later, ..." note.
+    func parked(_ note: String) {
+        guard let i = current else { return }
+        sessions[i].parked.append(note); save()
+    }
+
+    func willQuit() {
+        guard let i = current else { return }
+        noteFront()
+        sessions[i].snapshot = snapshot(); save()
+    }
+
+    private func snapshot() -> Snapshot {
+        // Apps you drifted into are not the task's apps, even if you stayed a while.
+        let strayed = Set((current.map { sessions[$0].drifts.map(\.what) } ?? []) + [drift?.key].compactMap { $0 })
+        let used = usage.filter { $0.value >= 20 }.sorted { $0.value > $1.value }.map(\.key).filter { id in
+            !strayed.contains(NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName ?? id) && !strayed.contains(id)
+        }
+        let snap = Places.capture(apps: used, front: front?.id)
+        return snap
+    }
+
+    // MARK: Where was I
+
+    /// Answers "where was I?" and reopens it. Works for the task on now, or the last one.
+    func whereWasI() {
+        let task = model.core.phase != .idle && !model.isRest ? model.core.task : sessions.last(where: { $0.snapshot != nil })?.task
+        guard let task, let s = lastPlace(for: task, in: current.map { Array(sessions[..<$0]) + Array(sessions[($0 + 1)...]) } ?? sessions, now: Date()),
+              let snap = s.snapshot else { say("Nothing saved yet. It remembers once a task stops.", "questionmark"); return }
+        let r = Places.reopen(snap)
+        let what = r.tabs + r.files > 0 ? " Reopened \(r.tabs + r.files)." : ""
+        say("\(s.task): \(snap.last ?? "\(snap.tabs.count) tabs, \(snap.files.count) files").\(what)", "arrow.uturn.backward")
+        if model.core.phase == .idle { model.draft = s.task }
+    }
+
+    var placesToGoBack: [Session] {
+        var seen = Set<String>(), out: [Session] = []
+        for s in sessions.reversed() where s.snapshot.map({ !$0.isEmpty }) == true && !s.finished && Date().timeIntervalSince(s.started) < 14 * 86400 {
+            let k = taskWords(s.task).sorted().joined(separator: " ").ifEmpty(s.task)
+            if seen.insert(k).inserted { out.append(s) }
+            if out.count == 6 { break }
+        }
+        return out
+    }
+
+    // MARK: Watching
+
+    func activated(_ app: NSRunningApplication) {
+        noteFront()
+        guard app != .current, let id = app.bundleIdentifier else { return }
+        front = (id, Date())
+    }
+
+    private func noteFront() {
+        guard current != nil, model.core.phase == .running, let f = front else { return }
+        let spent = Date().timeIntervalSince(f.since)
+        usage[f.id, default: 0] += spent
+        if Date().timeIntervalSince(startedAt) < 180 * scale { early[f.id, default: 0] += spent }
+        front = (f.id, Date())
+    }
+
+    /// Testing only: shrinks every drift wait.
+    private let scale = Double(ProcessInfo.processInfo.environment["ONETASK_DRIFT_SCALE"] ?? "") ?? 1
+    private static let neverDrift: Set<String> = ["com.apple.finder", "com.apple.systempreferences", "com.apple.loginwindow", "com.apple.ScreenSaver.Engine"]
+
+    private func every5s() {
+        noteFront()
+        recapIfTime()
+        guard driftCheck, current != nil, model.core.phase == .running, !model.isRest, let f = front else { closeDrift(); return }
+        // Away from the keyboard is not drifting.
+        if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 120, scale == 1 { closeDrift(); return }
+        let app = NSRunningApplication.runningApplications(withBundleIdentifier: f.id).first
+        var key: String?, limit: TimeInterval = 5 * 60 * scale
+        if let app, let title = Places.windowTitle(of: app), let site = distraction(inTitle: title, task: model.core.task) { key = site; limit = 3 * 60 * scale }
+        else if !locked(), !Self.neverDrift.contains(f.id), Date().timeIntervalSince(startedAt) > 180 * scale {
+            // The task's apps are the ones it was started in, plus what it used last time.
+            let home = Set(early.filter { $0.value >= 30 * scale }.map(\.key))
+                .union(lastPlace(for: model.core.task, in: Array(sessions.dropLast()), now: Date())?.snapshot?.apps.map(\.id) ?? [])
+            if !home.contains(f.id) { key = app?.localizedName ?? f.id }
+        }
+        guard let key else { closeDrift(); return }
+        if drift?.key != key { closeDrift(); drift = (key, Date()) }
+        guard let d = drift, Date().timeIntervalSince(d.since) >= limit, Date().timeIntervalSince(lastNudge) > 10 * 60 * scale else { return }
+        lastNudge = Date()
+        model.peek()
+        say("Still on \(model.core.task)? \(max(1, Int(Date().timeIntervalSince(d.since) / 60))) min on \(key).", "fish")
+    }
+
+    private func closeDrift() {
+        defer { drift = nil }
+        guard let d = drift, let i = current else { return }
+        let m = Int(Date().timeIntervalSince(d.since) / 60)
+        if m >= 2 { sessions[i].drifts.append(Drift(at: d.since, what: d.key, minutes: m)); save() }
+    }
+
+    // MARK: Recap
+
+    func todayRecap() -> Recap {
+        var all = sessions
+        if let i = current { all[i].spent = Int((model.core.elapsed(now: Date()) / 60).rounded()) }    // the task on now counts too
+        return recap(all, day: Date())
+    }
+
+    private func recapIfTime() {
+        guard let hour = recapHour, Calendar.current.component(.hour, from: Date()) >= hour,
+              model.core.phase == .idle || model.isRest, !model.setup else { return }
+        let day = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none)
+        guard model.defaults.string(forKey: "recapShown") != day else { return }
+        let r = todayRecap()
+        guard r.focused >= 10 else { return }
+        model.defaults.set(day, forKey: "recapShown")
+        showRecap?(r)
+    }
+
+    // MARK: Storage
+
+    private func load() {
+        if let d = try? Data(contentsOf: url) {
+            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+            sessions = (try? dec.decode([Session].self, from: d)) ?? []
+            return
+        }
+        // First run with memory: learn from the focus history kept so far.
+        let csv = (try? String(contentsOf: Model.historyURL, encoding: .utf8)) ?? ""
+        let iso = ISO8601DateFormatter()
+        for line in csv.split(separator: "\n").dropFirst() {
+            let parts = line.split(separator: ",", maxSplits: 2).map(String.init)
+            guard parts.count == 3, let end = iso.date(from: parts[0]), let m = Int(parts[1]) else { continue }
+            var task = parts[2]
+            if task.hasPrefix("\""), task.hasSuffix("\""), task.count >= 2 { task = String(task.dropFirst().dropLast()).replacingOccurrences(of: "\"\"", with: "\"") }
+            sessions.append(Session(task: task, started: end.addingTimeInterval(Double(-m * 60)), ended: end, planned: m, spent: m, outcome: .done))
+        }
+        save()
+    }
+
+    private func save() {
+        if sessions.count > 3000 { let cut = sessions.count - 3000; sessions.removeFirst(cut); current = current.map { $0 - cut } }
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        try? enc.encode(sessions).write(to: url, options: .atomic)
+    }
+}

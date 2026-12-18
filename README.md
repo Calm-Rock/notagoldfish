@@ -16,6 +16,26 @@
 - **Later:** say "later, check the hosting bill" to park a thought; the list is in the right-click menu (`later.txt` beside the history).
 - **Right-click** the ring or menu bar icon: repeat a recent task, hide the ring, sound, open at login, history, quit.
 
+## Memory
+
+The goldfish keeps a small memory of your focus sessions in one file on your Mac
+(`~/Library/Application Support/OneTask/memory.json`) and uses it to:
+
+- **Pick up where you left off.** When a task stops it notes the apps, browser tabs and documents it used.
+  Start the task again (or say "where was I?") and it reopens what is closed. Firefox tabs come from
+  Firefox's own session file; Chrome and Safari tabs, documents and window titles are read only if
+  Automation or Accessibility is already allowed. It never asks for a new permission.
+- **Hand back parked thoughts at the break.** "Later, call the bank" waits until the task ends or a break starts.
+- **Give honest estimates.** From your finished tasks it learns how long similar ones really take, and says so in
+  the task box when your plan is off. Matching is by shared words; Apple's on-device sentence embedding was
+  tried and matched the wrong tasks.
+- **Nudge when you drift.** Five minutes in an app the task did not use in its first three minutes, or three on
+  YouTube, Instagram, Reddit and the like, and the ring asks if you are still on it. Nothing is blocked.
+- **Sum up the day.** At 6 PM (or from the menu, or "how did today go?") a card shows what was done, what is
+  open, what was parked and where attention went. Pick one thing to start with tomorrow.
+
+All of it can be switched off under Memory in the menu.
+
 ## Siri
 
 `python3 scripts/shortcuts.py <folder>` writes ten signed shortcuts; open each and click Add Shortcut. Then say "Hey Siri," and:

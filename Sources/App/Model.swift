@@ -31,6 +31,19 @@ final class Model: ObservableObject {
     @Published private(set) var sessionsToday = 0
 
     var onLayout: (() -> Void)?      // panel size may have changed
+    /// Memory hooks: a focus task began, ended (how, minutes spent), or was paused or resumed.
+    var onFocusStart: ((String, Int) -> Void)?
+    var onFocusEnd: ((Outcome, Int) -> Void)?
+    var onPauseChange: ((Bool) -> Void)?
+    /// How long tasks like this one usually take, from memory.
+    var usualFor: ((String) -> Usual?)?
+    /// Shown under the presets while typing: (text, minutes to use).
+    var hint: (text: String, minutes: Int)? {
+        let entry = parseEntry(draft)
+        guard entry.task.count >= 3, let u = usualFor?(entry.task) else { return nil }
+        let chosen = entry.minutes ?? Int(customMinutes) ?? lastMinutes
+        return estimateNote(chosen: chosen, usual: u).map { _ in ("Usually takes you \(u.minutes) min", u.minutes) }
+    }
     var onTick: (() -> Void)?        // menu bar text may have changed
 
     let defaults: UserDefaults
@@ -111,6 +124,7 @@ final class Model: ObservableObject {
     }
 
     func start(task: String, minutes: Int, seconds: TimeInterval? = nil) {
+        endFocus(.switched)
         logFocus()
         lastTask = task
         lastMinutes = minutes
@@ -120,15 +134,21 @@ final class Model: ObservableObject {
         defaults.set(Array(r.prefix(6)), forKey: "recents")
         draft = ""; customMinutes = ""
         change { $0.start(task: task, seconds: seconds ?? Double(minutes * 60), now: Date()) }
+        onFocusStart?(task, minutes)
     }
 
     func startBreak(minutes: Int? = nil) {
         let m = minutes ?? suggestedBreak
+        endFocus(core.phase == .finished ? .done : .rested)
         logFocus()
         change { $0.start(task: "Break", seconds: Double(m * 60), kind: .rest, now: Date()) }
     }
 
-    func togglePause() { change { $0.phase == .paused ? $0.resume(now: Date()) : $0.pause(now: Date()) } }
+    func togglePause() {
+        let pausing = core.phase == .running
+        change { $0.phase == .paused ? $0.resume(now: Date()) : $0.pause(now: Date()) }
+        if !isRest, core.phase != .idle { onPauseChange?(pausing) }
+    }
     func extend(minutes: Int = 5) { change { $0.extend(Double(minutes * 60), now: Date()) } }
     func shorten(minutes: Int) { change { $0.shorten(by: Double(minutes * 60), now: Date()) } }
     /// Changes the length of the whole task. Time already spent counts, so 30 minutes with 1 gone, set to 15, leaves 14.
@@ -147,8 +167,15 @@ final class Model: ObservableObject {
     func shorten() { change { $0.shorten(now: Date()) } }
     /// Minutes the minus button would take off right now.
     var shortenMinutes: Int? { core.shortenStep(now: now).map { Int($0 / 60) } }
-    func done() { logFocus(); change { $0.reset() } }
-    func cancel() { draft = lastTask; change { $0.reset() } }
+    func done() { endFocus(.done); logFocus(); change { $0.reset() } }
+    func cancel() { endFocus(.stopped); draft = lastTask; change { $0.reset() } }
+
+    /// Tells memory that the focus task in progress is over, and how.
+    private func endFocus(_ how: Outcome) {
+        guard core.phase != .idle, core.kind == .focus else { return }
+        // Moving on after the alarm counts as finished.
+        onFocusEnd?(how == .switched && core.phase == .finished ? .done : how, Int((core.elapsed(now: Date()) / 60).rounded()))
+    }
     func backToWork() { draft = lastTask; change { $0.reset() }; setup = true }
 
     private func change(_ body: (inout TimerCore) -> Void) {
