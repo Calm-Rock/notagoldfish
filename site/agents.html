@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>For agents and developers: Not A Goldfish</title>
+<meta name="description" content="How an AI agent works with Not A Goldfish: the MCP server, the Claude Code hooks, every tool, and what the assistant can see.">
+<link rel="canonical" href="https://notagoldfish.site/agents">
+<meta name="theme-color" content="#F3F5F0">
+<meta name="color-scheme" content="light">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Not A Goldfish">
+<meta property="og:url" content="https://notagoldfish.site/agents">
+<meta property="og:title" content="For agents and developers: Not A Goldfish">
+<meta property="og:description" content="The MCP server, the Claude Code hooks, every tool, and what the assistant can see.">
+<meta property="og:image" content="https://notagoldfish.site/img/og.png">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/touch.png">
+<link rel="preload" href="fonts/familjen.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Familjen";src:url(fonts/familjen.woff2) format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Instrument";src:url(fonts/instrument.woff2) format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+:root{--paper:#F3F5F0;--water:#E2EAE5;--mist:#CFDBD5;--ink:#16211F;--soft:#5F706B;--fish:#F0682B;--rust:#B8430F;--g:clamp(20px,5vw,72px);--head:"Familjen",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--paper);color:var(--ink);-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow-x:clip}
+body{margin:0;font-family:"Instrument",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:clamp(1rem,.97rem + .15vw,1.0625rem);line-height:1.6;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow-x:clip}
+h1,h2,h3{font-family:var(--head);font-weight:600;letter-spacing:-.03em;line-height:1.08;margin:0;text-wrap:balance}
+h1 span,h2 span{color:var(--soft)}
+p{margin:0;text-wrap:pretty}
+a{color:var(--ink);text-underline-offset:4px;text-decoration-color:var(--mist)}
+a:hover{text-decoration-color:var(--ink)}
+:focus-visible{outline:2.5px solid var(--ink);outline-offset:3px}
+code,pre{font:500 .875em/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+code{overflow-wrap:anywhere}
+.wrap{width:min(100% - 2*var(--g),860px);margin-inline:auto}
+.water{position:fixed;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none}
+.water path{fill:none;stroke:var(--mist);stroke-width:1.1;vector-effect:non-scaling-stroke;opacity:.75}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-block:clamp(16px,2.4vw,28px)}
+.brand{display:inline-flex;align-items:center;gap:12px;min-height:44px;color:var(--ink);text-decoration:none;font-family:var(--head);font-weight:600;letter-spacing:-.02em;font-size:1.125rem;white-space:nowrap}
+.brand img{width:34px;height:34px;display:block}
+.top a.home{display:inline-flex;align-items:center;min-height:44px;color:var(--soft);font-size:.9375rem;text-decoration:none}
+.top a.home:hover{color:var(--ink)}
+main{padding-block:clamp(24px,4vw,56px) clamp(64px,8vw,112px)}
+h1{font-size:clamp(2.4rem,1.4rem + 3vw,4rem);max-width:14ch}
+.lede{margin-top:20px;max-width:52ch;color:var(--soft);font-size:clamp(1.0625rem,1rem + .35vw,1.25rem)}
+section{margin-top:clamp(48px,6vw,80px)}
+h2{font-size:clamp(1.6rem,1.1rem + 1.4vw,2.3rem)}
+h2 + p,h2 + ul,p + p,p + pre,pre + p,ul + p{margin-top:14px}
+ul{margin:14px 0 0;padding-left:1.2em}
+li + li{margin-top:6px}
+.soft{color:var(--soft)}
+pre{margin:0;padding:16px 18px;border-radius:12px;background:var(--ink);color:#DCE6E1;white-space:pre-wrap;overflow-wrap:anywhere}
+.tbl{margin-top:18px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.95rem}
+th,td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--mist)}
+th{font-weight:600;color:var(--soft);font-size:.85rem;border-bottom-color:var(--soft)}
+td:first-child{white-space:nowrap}
+td:last-child,th:last-child{padding-right:0}
+.yes{color:var(--rust);font-weight:600}
+.group td{padding-top:22px;font-weight:600;color:var(--soft);font-size:.85rem;border-bottom-color:var(--soft)}
+.prompts{list-style:none;padding:0}
+.prompts li{padding:14px 18px;border-radius:14px;background:var(--water)}
+.prompts li + li{margin-top:10px}
+.foot{margin-top:clamp(56px,7vw,96px);padding-top:24px;border-top:1px solid var(--mist);color:var(--soft);font-size:.9375rem;display:flex;flex-wrap:wrap;gap:8px 28px}
+@media (max-width:520px){td:first-child{white-space:normal}}
+</style>
+</head>
+<body>
+<svg class="water" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+  <path d="M-120 170C160 110 360 236 640 200S1100 84 1560 160"/>
+  <path d="M-120 206C170 152 370 272 650 238S1110 126 1560 198"/>
+  <path d="M-120 690C210 640 440 750 730 716S1180 610 1560 680"/>
+</svg>
+
+<header class="top wrap">
+  <a class="brand" href="/"><img src="img/mark.svg" width="34" height="34" alt=""><span>Not A Goldfish</span></a>
+  <a class="home" href="/">Back to home</a>
+</header>
+
+<main class="wrap">
+  <h1><span>For agents</span> and developers.</h1>
+  <p class="lede">Not A Goldfish is a tiny floating ring for macOS that keeps the one task you are on, and the time left, in view. It ships with an MCP server, so an assistant can work with the timer and its memory, and coding agents can wait for your break instead of interrupting you.</p>
+
+  <section aria-labelledby="can-h">
+    <h2 id="can-h">What an agent can do</h2>
+    <ul>
+      <li>Read the timer: the task, the time left, running or paused.</li>
+      <li>Start, pause, resume, finish or cancel a task, add or remove time, and start a break.</li>
+      <li>Park a thought for your break, and list what is parked.</li>
+      <li>Answer from the memory: today’s recap, the week’s insights, where a task was left, how long a similar task usually takes you, and past sessions.</li>
+      <li>For coding agents: ask you a question that waits for your break (or reaches you now, if it is with you and urgent), check for your replies, and see what every agent is doing.</li>
+    </ul>
+    <p>The server is <code>goldfish-mcp</code> inside the app (stdio). It reads the memory on this Mac and sends commands to the app through its <code>onetask://</code> links, with a private token the app writes on first launch. Nothing goes over the network.</p>
+    <p class="soft"><code>start_task</code> never replaces a task that is running or paused: it returns an error naming that task and its time left, unless called with <code>replace=true</code>, which an assistant should pass only when you asked to switch. A command that would change nothing comes back as an error with the reason.</p>
+  </section>
+
+  <section aria-labelledby="install-h">
+    <h2 id="install-h">Install</h2>
+    <p>Claude Code:</p>
+    <pre><code>claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"</code></pre>
+    <p>Other MCP clients: add a stdio server with the same path as its <code>command</code>, for example:</p>
+    <pre><code>{
+  "mcpServers": {
+    "notagoldfish": {
+      "command": "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"
+    }
+  }
+}</code></pre>
+  </section>
+
+  <section aria-labelledby="hooks-h">
+    <h2 id="hooks-h">Hooks for Claude Code</h2>
+    <p>The check-ins come from Claude Code’s hooks, so they do not depend on the model remembering to call a tool. Run:</p>
+    <pre><code>"/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp" hooks-snippet</code></pre>
+    <p>and paste what it prints into <code>~/.claude/settings.json</code> (merge it into <code>"hooks"</code> if you already have some; the app never edits that file). It adds <code>goldfish-mcp hook</code> to SessionStart, UserPromptSubmit, Notification, Stop and SessionEnd. The hook appends one line to <code>agents.jsonl</code> and tells a running app to look. It never prints, always exits 0, makes no network calls and does not open the app if it is closed.</p>
+    <p>With the hooks in place, while a focus block runs:</p>
+    <ul>
+      <li>An agent that is <strong>with you</strong> (you typed to it during the block or just before, its folder name shares a word with the task, or you marked it With me) reaches you at once when it starts waiting.</li>
+      <li>Any other agent waits for your break, shown as a small orange dot on the ring. After 10 minutes of waiting it gets one gentle bubble.</li>
+      <li>An agent finishing its turn never pings during focus.</li>
+      <li>At the break, or when the task ends, a “While you focused” card lists who waited and for how long, who finished, the open questions with Approve and Dismiss, and your parked thoughts.</li>
+      <li>Focus mode never hides the app an agent runs in.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="tools-h">
+    <h2 id="tools-h">All 20 tools</h2>
+    <div class="tbl">
+      <table>
+        <thead><tr><th scope="col">Tool</th><th scope="col">What it does</th><th scope="col">Changes anything</th></tr></thead>
+        <tbody>
+          <tr class="group"><td colspan="3">The timer</td></tr>
+          <tr><td><code>get_status</code></td><td>The task on now, the time left, and whether it is running or paused.</td><td>No</td></tr>
+          <tr><td><code>start_task</code></td><td>Starts a task. Will not replace a running or paused one without <code>replace=true</code>.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>pause</code></td><td>Pauses the timer.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>resume</code></td><td>Resumes a paused task.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>finish_task</code></td><td>Marks the task on now as done.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>cancel_task</code></td><td>Cancels the task on now.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>take_break</code></td><td>Starts a break.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>add_time</code></td><td>Adds time to the task.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>remove_time</code></td><td>Takes time off the task.</td><td class="yes">Yes</td></tr>
+          <tr class="group"><td colspan="3">Parked thoughts</td></tr>
+          <tr><td><code>park_thought</code></td><td>Parks a note for your break, confirmed against <code>later.txt</code>.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>list_parked</code></td><td>The parked thoughts.</td><td>No</td></tr>
+          <tr class="group"><td colspan="3">Memory</td></tr>
+          <tr><td><code>today_recap</code></td><td>Today: what was done, what is open, what was parked, where attention went.</td><td>No</td></tr>
+          <tr><td><code>weekly_insights</code></td><td>The week’s numbers, against last week.</td><td>No</td></tr>
+          <tr><td><code>where_was_i</code></td><td>Where a task was left. Tabs and files only if sharing is on.</td><td>No</td></tr>
+          <tr><td><code>usual_time</code></td><td>How long a similar task usually takes you.</td><td>No</td></tr>
+          <tr><td><code>history</code></td><td>Past sessions. Tabs and files only if sharing is on.</td><td>No</td></tr>
+          <tr><td><code>open_insights</code></td><td>Opens the Insights window on the Mac.</td><td>Opens a window</td></tr>
+          <tr class="group"><td colspan="3">Coding agents</td></tr>
+          <tr><td><code>ask_human</code></td><td>Records a question, with <code>urgency</code> <code>at_break</code> (default) or <code>now</code>. During focus, only <code>now</code> from an agent with you shows at once; everything else waits for the break. Outside focus it shows at once. Says which happened and when the break is due.</td><td class="yes">Yes</td></tr>
+          <tr><td><code>check_replies</code></td><td>This folder’s questions, each approved, dismissed or waiting.</td><td>No</td></tr>
+          <tr><td><code>agents_status</code></td><td>What each agent is doing, which are with you, and the questions still open.</td><td>No</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="prompts-h">
+    <h2 id="prompts-h">Three example prompts</h2>
+    <ul class="prompts">
+      <li>“Start Write the report for 50 minutes, and park ‘email Sam’ for my break.”</li>
+      <li>“Where was I on Plan the launch, and how long does it usually take me?”</li>
+      <li>“If you need my approval, use ask_human with urgency at_break and keep going on what you can. Use now only if you are fully blocked.”</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="see-h">
+    <h2 id="see-h">What the assistant can see</h2>
+    <p>An assistant always gets the timer, task names, minutes, how sessions ended, parked notes, and the names of apps and sites you drifted to. For where a task was left it gets app names and how many tabs and files were open. URLs, page titles, window titles and file paths are given out only if you turn on <strong>Share tabs and files with assistants</strong> in Settings, Memory, which is off by default. Through <code>agents_status</code> and <code>check_replies</code> it can read the agent log and the questions: times, session ids, folder names, events and notification text, never code, prompts or transcripts. The app itself makes no network connections; the one way out is the assistant you connect. <strong>Clear All Memory…</strong> in Settings, Memory removes the sessions, the Later list, the history, the agent log and the questions.</p>
+  </section>
+
+  <footer class="foot">
+    <a href="/">Not A Goldfish</a>
+    <a href="https://github.com/Calm-Rock/notagoldfish">Open source on GitHub</a>
+    <span>MIT licence</span>
+  </footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,42 @@
+# Not A Goldfish
+
+> A tiny floating ring for macOS that keeps the one task you are on, and the time left, in view. It remembers where you left each task, parks stray thoughts for your break, and lets coding agents wait for your break instead of interrupting you. Native Swift, no network, free and open source (MIT).
+
+## Facts
+
+- Platform: macOS 14 or later. Voice needs macOS 26.
+- Price: free. Licence: MIT.
+- Source: https://github.com/Calm-Rock/notagoldfish
+- The app makes no network connections. Its memory is plain files in `~/Library/Application Support/OneTask` on the Mac.
+- Not yet signed by Apple: on first launch open System Settings, Privacy & Security, then Open Anyway.
+
+## What it does
+
+- Start: click the menu bar icon or the ring (or press Control-Option-T), type the task, pick a length or type any (`Write report 35m`).
+- While running: the ring floats over your work; hover it for the dial (minus, done, plus). The menu bar shows the task and time left.
+- Time's up: the dial rings, then again every minute for ten minutes, until you pick more time, done or a break.
+- Voice: hold the right Option key and say "five more minutes", "I'm done" or "later, check the hosting bill". Recognised on the Mac.
+- Focus mode (off unless turned on): keeps you to the 2 to 4 apps you open for the task. Always-allowed apps (calls, terminals) stay reachable. A browser tab limit warns first.
+- Memory: reopens the tabs and files a task used, hands back parked thoughts at the break, gives honest time estimates, nudges when you drift (nothing is blocked), and sums up the day.
+- Insights: focus by day, best hours, estimates, where attention went, finish rate and a Sunday card with one suggestion.
+- Agents: an agent working with you reaches you at once; others wait for your break unless stuck 10 minutes. A "While you focused" card at the break lists who waited, who finished, and open questions.
+
+## Privacy
+
+- Reads: the app in front while a task runs; with Accessibility, window titles and open documents; browser tabs and URLs (with Automation, or Firefox's session file). Never pages, keystrokes or the screen.
+- Leaves the Mac: nothing. The one way out is an assistant you connect through the MCP server. URLs, titles and file paths are shared with it only if "Share tabs and files with assistants" is on (off by default).
+- Control: Forget a task, Clear All Memory, and a Never record list for sites and apps.
+
+## MCP server
+
+`/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp` (stdio), 20 tools: get_status, start_task, pause, resume, finish_task, cancel_task, take_break, add_time, remove_time, park_thought, list_parked, today_recap, weekly_insights, where_was_i, usual_time, history, open_insights, ask_human, check_replies, agents_status.
+
+    claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"
+
+Claude Code hooks: run `goldfish-mcp hooks-snippet` and paste the output into `~/.claude/settings.json`.
+
+## Links
+
+- [Home](https://notagoldfish.site/): what it is, with clips of the app
+- [For agents and developers](https://notagoldfish.site/agents): install, hooks, every tool, what the assistant can see
+- [Source on GitHub](https://github.com/Calm-Rock/notagoldfish)
