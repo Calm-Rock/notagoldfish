@@ -4,8 +4,10 @@ import Foundation
 // Speaks JSON-RPC over stdin and stdout. Reads the app's memory on this Mac and sends commands through
 // its onetask:// links, so an assistant can start a task, check the timer or ask how the week went.
 // Nothing goes over the network.
+// Every command carries the install's token from the data folder, so the app knows it is not a link from a web page.
+// Tabs, page titles and file paths are given out only when the user switched that on in the app.
 
-let version = "1.0.0"
+let version = "1.1.0"
 let dataDir: URL = {
     if let d = ProcessInfo.processInfo.environment["GOLDFISH_DATA"] { return URL(fileURLWithPath: d) }
     return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
@@ -17,8 +19,7 @@ let stateURL = dataDir.appendingPathComponent("state.json")
 
 func loadSessions() -> [Session] {
     guard let d = try? Data(contentsOf: dataDir.appendingPathComponent("memory.json")) else { return [] }
-    let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-    var all = (try? dec.decode([Session].self, from: d)) ?? []
+    var all = decodeMemory(d) ?? []
     // The task on now counts with the time spent so far.
     if let i = all.indices.last, all[i].outcome == .open, let c = loadState(), c.phase != .idle, c.kind == .focus, c.task == all[i].task {
         all[i].spent = Int((c.elapsed(now: Date()) / 60).rounded())
@@ -26,15 +27,14 @@ func loadSessions() -> [Session] {
     return all
 }
 
-func loadState() -> TimerCore? {
-    guard let d = try? Data(contentsOf: stateURL) else { return nil }
-    let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-    return try? dec.decode(TimerCore.self, from: d)
-}
+func loadStateFile() -> StateFile? { (try? Data(contentsOf: stateURL)).flatMap(decodeState) }
+func loadState() -> TimerCore? { loadStateFile()?.timer }
 
-func later() -> [String] {
-    ((try? String(contentsOf: dataDir.appendingPathComponent("later.txt"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-}
+/// The user's choice in the app's menu, "Share tabs and files with assistants". Off unless the app wrote otherwise.
+func sharing() -> Bool { loadStateFile()?.shareDetails ?? false }
+
+let laterURL = dataDir.appendingPathComponent("later.txt")
+func later() -> [String] { readLater(laterURL) }
 
 func appRunning() -> Bool {
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); p.arguments = ["-x", "OneTask"]
@@ -59,23 +59,40 @@ func statusText() -> String {
 
 // MARK: Commands, through the app's own links
 
-func send(_ host: String, _ query: [String: String] = [:]) -> String {
+func changedAt(_ u: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: u.path)[.modificationDate]) as? Date }
+
+/// Sends one command, always with this install's token: without it the app treats a link as coming from anywhere
+/// and asks the user first. Then waits for the app to rewrite `watch` (and for `ok`, if given).
+/// `confirmed` is false when that never happened. With no file to watch it does not wait.
+func deliver(_ host: String, _ query: [String: String] = [:], watch: URL? = stateURL, ok: (() -> Bool)? = nil) -> (confirmed: Bool, problem: String?) {
+    var query = query
+    query["t"] = ensureToken(in: dataDir)
     var u = URLComponents(); u.scheme = "onetask"; u.host = host
-    if !query.isEmpty { u.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }.sorted { $0.name < $1.name } }
-    guard let url = u.url else { return "Bad command." }
-    let before = (try? FileManager.default.attributesOfItem(atPath: stateURL.path)[.modificationDate]) as? Date
+    u.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }.sorted { $0.name < $1.name }
+    guard let url = u.url else { return (false, "Bad command.") }
+    let before = watch.flatMap(changedAt)
     let wasRunning = appRunning()
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = ["-g"] + (ProcessInfo.processInfo.environment["GOLDFISH_APP"].map { ["-a", $0] } ?? []) + [url.absoluteString]   // testing: a given copy
-    do { try p.run(); p.waitUntilExit() } catch { return "Could not reach Not A Goldfish: \(error.localizedDescription)" }
-    // Wait for the app to write the new state (it has to launch first if it was closed).
+    do { try p.run(); p.waitUntilExit() } catch { return (false, "Could not reach Not A Goldfish: \(error.localizedDescription)") }
+    guard p.terminationStatus == 0 else { return (false, "Could not reach Not A Goldfish. Is it installed?") }
+    guard let watch else { return (true, nil) }
+    // Wait for the app to write the change (it has to launch first if it was closed).
     let deadline = Date().addingTimeInterval(wasRunning ? 2 : 8)
-    while Date() < deadline {
-        let now = (try? FileManager.default.attributesOfItem(atPath: stateURL.path)[.modificationDate]) as? Date
-        if now != nil, now != before { break }
-        Thread.sleep(forTimeInterval: 0.1)
+    var confirmed = false
+    while Date() < deadline, !confirmed {
+        let now = changedAt(watch)
+        if now != nil, now != before, ok?() ?? true { confirmed = true } else { Thread.sleep(forTimeInterval: 0.1) }
     }
     Thread.sleep(forTimeInterval: 0.15)
-    return statusText()
+    return (confirmed, nil)
+}
+
+/// A timer command as a tool result. One that would change nothing is an error with the reason, not a status.
+func command(_ host: String, _ query: [String: String] = [:], ok: (() -> Bool)? = nil) -> (String, Bool) {
+    if let why = noOpReason(host, loadState() ?? TimerCore(), now: Date()) { return (why, true) }
+    let r = deliver(host, query, ok: ok)
+    if let p = r.problem { return (p, true) }
+    return r.confirmed ? (statusText(), false) : ("Not A Goldfish did not confirm this, so it may not have happened.\n" + statusText(), true)
 }
 
 // MARK: Tools
@@ -85,6 +102,7 @@ struct Tool { let name: String; let description: String; let properties: [String
 
 func str(_ a: [String: Any], _ k: String) -> String? { (a[k] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
 func int(_ a: [String: Any], _ k: String) -> Int? { (a[k] as? Int) ?? (a[k] as? Double).map { Int($0) } ?? (a[k] as? String).flatMap { Int($0) } }
+func flag(_ a: [String: Any], _ k: String) -> Bool { (a[k] as? Bool) ?? ((a[k] as? String)?.lowercased() == "true") }
 let minutesProp: [String: Any] = ["type": "integer", "minimum": 1, "maximum": 600]
 
 func dayName(_ d: Date) -> String {
@@ -95,31 +113,40 @@ let tools: [Tool] = [
     Tool(name: "get_status", description: "What the timer is doing now: the task, time left, paused or not, and how many thoughts are parked.",
          properties: [:], required: [], readOnly: true) { _ in (statusText(), false) },
 
-    Tool(name: "start_task", description: "Start focusing on a task. Replaces the task on now. If this task was worked on before, the app reopens the tabs and files it had open.",
+    Tool(name: "start_task", description: "Start focusing on a task. If a task is already running or paused this is an error that names it and its time left, and nothing changes, unless replace is true. If this task was worked on before, the app reopens the tabs and files it had open. Returns the new status.",
          properties: ["task": ["type": "string", "description": "What to work on, e.g. \"Write the Q3 report\""],
-                      "minutes": minutesProp.merging(["description": "How long. Leave out to use the last length. Call usual_time first for an honest number."]) { $1 }],
+                      "minutes": minutesProp.merging(["description": "How long. Leave out to use the last length. Call usual_time first for an honest number."]) { $1 },
+                      "replace": ["type": "boolean", "description": "Replace the task on now. Only when the user asked to switch."]],
          required: ["task"], readOnly: false) { a in
-        guard let t = str(a, "task") else { return ("A task name is needed.", true) }
-        var q = ["task": t]; if let m = int(a, "minutes") { q["minutes"] = String(m) }
-        return (send("begin", q), false)
+        guard let t = str(a, "task").map({ String($0.prefix(200)) }) else { return ("A task name is needed.", true) }
+        let c = loadState() ?? TimerCore()
+        if taskRunning(c, now: Date()), !flag(a, "replace") {
+            return ("Already focusing on \(c.task)\(c.phase == .paused ? " (paused)" : ""), \(clock(c.remaining(now: Date()))) left. Nothing changed. Call again with replace=true only if the user asked to switch.", true)
+        }
+        var q = ["task": t]; if let m = int(a, "minutes") { q["minutes"] = String(min(max(m, 1), 600)) }
+        return command("begin", q) { loadState().map { $0.phase == .running && $0.kind == .focus && $0.task == t } ?? false }
     },
 
-    Tool(name: "pause", description: "Pause the running timer.", properties: [:], required: [], readOnly: false) { _ in (send("pause"), false) },
-    Tool(name: "resume", description: "Resume a paused timer.", properties: [:], required: [], readOnly: false) { _ in (send("resume"), false) },
-    Tool(name: "finish_task", description: "Mark the task on now as done. Counts as finished in the memory and insights.",
-         properties: [:], required: [], readOnly: false) { _ in (send("done"), false) },
-    Tool(name: "cancel_task", description: "Stop the timer without marking the task done.", properties: [:], required: [], readOnly: false) { _ in (send("cancel"), false) },
-    Tool(name: "take_break", description: "End the focus block and start a break.", properties: [:], required: [], readOnly: false) { _ in (send("break"), false) },
-    Tool(name: "add_time", description: "Add minutes to the timer.", properties: ["minutes": minutesProp], required: [], readOnly: false) { a in
-        (send("add", ["minutes": String(int(a, "minutes") ?? 5)]), false)
+    Tool(name: "pause", description: "Pause the running timer. An error if nothing is running or it is already paused.", properties: [:], required: [], readOnly: false) { _ in command("pause") },
+    Tool(name: "resume", description: "Resume a paused timer. An error if nothing is paused.", properties: [:], required: [], readOnly: false) { _ in command("resume") },
+    Tool(name: "finish_task", description: "Mark the task on now as done. Counts as finished in the memory and insights. An error if no timer is running.",
+         properties: [:], required: [], readOnly: false) { _ in command("done") },
+    Tool(name: "cancel_task", description: "Stop the timer without marking the task done. An error if no timer is running.", properties: [:], required: [], readOnly: false) { _ in command("cancel") },
+    Tool(name: "take_break", description: "End the focus block and start a break. An error if no task is running or a break is already on.", properties: [:], required: [], readOnly: false) { _ in command("break") },
+    Tool(name: "add_time", description: "Add minutes to the timer (5 if left out). An error if no timer is running.", properties: ["minutes": minutesProp], required: [], readOnly: false) { a in
+        command("add", ["minutes": String(min(max(int(a, "minutes") ?? 5, 1), 600))])
     },
-    Tool(name: "remove_time", description: "Take minutes off the timer.", properties: ["minutes": minutesProp], required: [], readOnly: false) { a in
-        (send("less", ["minutes": String(int(a, "minutes") ?? 5)]), false)
+    Tool(name: "remove_time", description: "Take minutes off the timer (5 if left out), never leaving less than one. An error if no timer is running or a minute or less is left.", properties: ["minutes": minutesProp], required: [], readOnly: false) { a in
+        command("less", ["minutes": String(min(max(int(a, "minutes") ?? 5, 1), 600))])
     },
-    Tool(name: "park_thought", description: "Save a stray thought for later without breaking focus. It comes back at the break.",
+    Tool(name: "park_thought", description: "Save a stray thought for later without breaking focus. It comes back at the break. Returns the note and how many are parked, or an error if the app did not save it.",
          properties: ["note": ["type": "string", "description": "The thought, e.g. \"Pay the hosting bill\""]], required: ["note"], readOnly: false) { a in
-        guard let n = str(a, "note") else { return ("A note is needed.", true) }
-        _ = send("later", ["task": n])
+        guard let n = str(a, "note").map({ String($0.replacingOccurrences(of: "\n", with: " ").prefix(300)) }) else { return ("A note is needed.", true) }
+        // Parking never touches state.json: the list itself, later.txt, is the proof.
+        let before = later().count
+        let r = deliver("later", ["task": n], watch: laterURL) { later().count > before }
+        if let p = r.problem { return (p, true) }
+        guard r.confirmed else { return ("Not A Goldfish did not save the note, so nothing was parked. Parked for later: \(later().count)", true) }
         return ("Parked: \(n)\nParked for later: \(later().count)", false)
     },
 
@@ -146,16 +173,12 @@ let tools: [Tool] = [
         return (out.joined(separator: "\n"), false)
     },
 
-    Tool(name: "where_was_i", description: "Where a task was left: the last window, open tabs and files. Leave out the task for the most recent one. Starting the task with start_task reopens them.",
+    Tool(name: "where_was_i", description: "Where a task was left. Returns the task, when it stopped, the names of the apps it used and how many tabs and files were open. The last window title, page titles, URLs and file paths are returned only if the user turned on \"Share tabs and files with assistants\" in the app's menu; otherwise it says they are hidden. Leave out the task for the most recent one. Starting the task with start_task reopens them either way.",
          properties: ["task": ["type": "string"]], required: [], readOnly: true) { a in
         let all = loadSessions()
         guard let task = str(a, "task") ?? all.last(where: { $0.snapshot.map { !$0.isEmpty } == true })?.task,
               let s = lastPlace(for: task, in: all, now: Date()), let snap = s.snapshot else { return ("Nothing saved for that task yet.", false) }
-        var out = ["\(s.task), \(dayName(s.ended ?? s.started)) (\(s.outcome.rawValue), \(s.spent) min)"]
-        if let l = snap.last { out.append("Last: \(l)") }
-        if !snap.apps.isEmpty { out.append("Apps: " + snap.apps.map(\.name).joined(separator: ", ")) }
-        out += snap.tabs.map { "Tab: \($0.title) <\($0.url)>" }
-        out += snap.files.map { "File: \($0)" }
+        let out = ["\(s.task), \(dayName(s.ended ?? s.started)) (\(s.outcome.rawValue), \(s.spent) min)"] + placeLines(snap, share: sharing())
         return (out.joined(separator: "\n"), false)
     },
 
@@ -166,17 +189,29 @@ let tools: [Tool] = [
         return ("Tasks like \"\(t)\" usually take \(u.minutes) min (from \(u.count) finished sessions).", false)
     },
 
-    Tool(name: "history", description: "Past focus sessions, newest first.",
+    Tool(name: "history", description: "Past focus sessions, newest first. Returns for each: when, the task text, minutes spent against planned, how it ended, the apps or sites drifted to, and how many tabs and files were left open. The last window title is added only if the user turned on \"Share tabs and files with assistants\" in the app's menu; URLs and file paths are never listed here (see where_was_i).",
          properties: ["days": ["type": "integer", "minimum": 1, "maximum": 90, "description": "How far back, default 7"],
                       "query": ["type": "string", "description": "Only tasks like this"]], required: [], readOnly: true) { a in
-        let days = min(max(int(a, "days") ?? 7, 1), 90), q = str(a, "query")
+        let days = min(max(int(a, "days") ?? 7, 1), 90), q = str(a, "query"), share = sharing()
         let list = loadSessions().filter { Date().timeIntervalSince($0.started) < Double(days) * 86400 && (q == nil || taskSimilarity(q!, $0.task) >= 0.34) }.suffix(60).reversed()
         guard !list.isEmpty else { return ("No sessions in the last \(days) days\(q.map { " like \"\($0)\"" } ?? "").", false) }
-        return (list.map { "\(dayName($0.started))  \($0.task)  \($0.spent)/\($0.planned) min  \($0.outcome.rawValue)" + ($0.drifts.isEmpty ? "" : "  drift: " + $0.drifts.map { "\($0.what) \($0.minutes)m" }.joined(separator: ", ")) }.joined(separator: "\n"), false)
+        var hidden = false
+        var out = list.map { s -> String in
+            var line = "\(dayName(s.started))  \(s.task)  \(s.spent)/\(s.planned) min  \(s.outcome.rawValue)"
+            if !s.drifts.isEmpty { line += "  drift: " + s.drifts.map { "\($0.what) \($0.minutes)m" }.joined(separator: ", ") }
+            if let snap = s.snapshot, !snap.isEmpty {
+                line += "  left open: \(snap.tabs.count) tabs, \(snap.files.count) files"
+                if share, let l = snap.last { line += "  last: \(l)" } else { hidden = true }
+            }
+            return line
+        }
+        if hidden, !share { out.append(hiddenDetails) }
+        return (out.joined(separator: "\n"), false)
     },
 
     Tool(name: "open_insights", description: "Open the Insights window on the Mac.", properties: [:], required: [], readOnly: false) { _ in
-        _ = send("insights"); return ("Opened Insights.", false)
+        let r = deliver("insights", watch: nil)
+        return r.problem.map { ($0, true) } ?? ("Opened Insights.", false)
     },
 ]
 
@@ -201,7 +236,7 @@ func handle(_ msg: [String: Any]) {
         reply(id, ["protocolVersion": ["2025-06-18", "2025-03-26", "2024-11-05"].contains(asked) ? asked : "2025-06-18",
                    "capabilities": ["tools": ["listChanged": false]],
                    "serverInfo": ["name": "not-a-goldfish", "title": "Not A Goldfish", "version": version],
-                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks."])
+                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. Tabs, page titles and file paths are shared only if the user allowed it in the app's menu."])
     case "ping": reply(id, [:])
     case "tools/list":
         reply(id, ["tools": tools.map { t in

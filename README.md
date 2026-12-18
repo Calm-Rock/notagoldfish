@@ -62,7 +62,28 @@ claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/
 
 For other clients, use the same path as the `command` of a stdio server. Tools: `get_status`, `start_task`, `pause`, `resume`, `finish_task`, `cancel_task`, `take_break`, `add_time`, `remove_time`, `park_thought`, `list_parked`, `today_recap`, `weekly_insights`, `where_was_i`, `usual_time`, `history`, `open_insights`.
 
-The app writes the timer to `state.json` in its data folder so the server can read it. For testing, `ONETASK_SUITE` picks a test profile and `GOLDFISH_APP` sends commands to a given copy of the app.
+- **Token.** On first launch the app writes a random token (32 hex characters) to the file `token` in its data folder, readable only by you. The server reads it and sends it with every command (`t=<token>`), which is how the app tells an assistant you set up from a link on a web page. See Links below.
+- **No silent switching.** `start_task` will not replace a task that is running or paused: it returns an error naming the task and its time left. It replaces only when called with `replace=true`, which an assistant should pass only when you asked to switch.
+- **Honest answers.** A command that would change nothing (finishing, pausing, cancelling or changing the time with no timer on, resuming when nothing is paused) comes back as an error with the reason, not as a normal status. `park_thought` is confirmed against `later.txt`.
+- **What is shared.** An assistant always gets the timer, task names, minutes, how sessions ended, parked notes, and the names of apps and sites you drifted to. For where a task was left it gets app names and how many tabs and files were open. URLs, page titles, window titles and file paths are given out only if you turn on **Memory > Share tabs and files with assistants** in the menu (off by default; defaults key `shareDetailsWithAssistants`). With it off, `where_was_i` and `history` say that tabs and files are hidden.
+
+The app writes the timer, and that setting, to `state.json` in its data folder so the server can read them. For testing, `ONETASK_SUITE` picks a test profile and `GOLDFISH_APP` sends commands to a given copy of the app.
+
+### Links
+
+Any app or web page can open a `onetask://` link, so a link acts on its own only when it carries the token. Without it:
+
+- `start`, `done`, `pause`, `resume`, `more`, `break` and `listen` keep working, because the Siri shortcuts use them, and `recap` and `insights` only open a window.
+- Anything that would replace the task on now, cancel it or park a note asks first in the ring's bubble ("Switch to Call the bank?" with Switch and Keep). No answer in 20 seconds means no.
+- Everything else is ignored.
+
+## Privacy
+
+- **What it reads.** The app in front, all the time a task runs. With Accessibility allowed: window titles and the document open in a window. Tab titles and URLs from Chrome and Safari (with Automation allowed) and from Firefox (its own session file). It reads these when a task stops or pauses, to reopen them later, and it checks the front window's title for a distracting site. It does not read pages, keystrokes or the screen.
+- **Where it lives.** In `~/Library/Application Support/OneTask`, as plain files on this Mac: `memory.json` (sessions and where they were left), one rolling backup `memory.bak.json`, `later.txt`, `history.csv`, `state.json` and `token`. If `memory.json` ever cannot be read it is copied to `memory-unreadable-<date>.json` before anything is written, and the backup is used.
+- **What leaves the Mac.** Nothing. The app makes no network connections. The one way out is an assistant you connect through the MCP server, which sees what is listed under "What is shared" above.
+- **Never recorded.** Chrome incognito windows and Firefox private windows (Safari does not say which of its windows are private, so list the sites instead). Anything on the list under **Memory > Never Record…**: sites such as `bank.com` (subdomains included) and apps by name, comma separated. What you say is not written anywhere (set the defaults key `debugVoiceLog` to keep the last 50 sentences in `heard.txt` for tracing misreads).
+- **Forgetting.** **Memory > Forget a Task** removes every session of one task, with where it was left and its estimates, from the memory, the backup, Start Again and the history log. **Memory > Clear All Memory…** removes all sessions, the Later list, the history log and the backups. Both ask first, and neither can be undone.
 
 ## Siri
 

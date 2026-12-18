@@ -19,12 +19,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var focus: FocusGuard!
     private var companion: Companion!
     private var card: CardPanel?
-    private var laterBefore = 0, sayTurn = 0
+    private var laterBefore = 0, sayTurn = 0, askTurn = 0
     private let testSuite = ProcessInfo.processInfo.environment["ONETASK_SUITE"]
+    /// This install's secret. A onetask:// link that carries it (t=...) is trusted; any other could come from a web page.
+    private lazy var token = ensureToken(in: Model.dataDir)
+    private static let shareKey = "shareDetailsWithAssistants"
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let defaults = testSuite.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         model = Model(defaults: defaults)
+        _ = token
+        // What was said is kept only when asked for (defaults key debugVoiceLog). An older log goes.
+        if !defaults.bool(forKey: "debugVoiceLog") { try? FileManager.default.removeItem(at: Model.dataDir.appendingPathComponent("heard.txt")) }
         panel = PillPanel(model: model)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         menu.delegate = self
@@ -174,10 +180,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The timer as it stands, for the MCP server and anything else on this Mac that wants to read it.
+    /// It also says whether assistants may see tabs and files. Rewritten whole each time, atomically; nothing in it is only here.
     private func writeState() {
-        let url = Model.historyURL.deletingLastPathComponent().appendingPathComponent("state.json")
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(model.core).write(to: url, options: .atomic)
+        let state = StateFile(timer: model.core, shareDetails: model.defaults.bool(forKey: Self.shareKey))
+        try? encodeState(state)?.write(to: Model.dataDir.appendingPathComponent("state.json"), options: .atomic)
+    }
+
+    // MARK: Privacy
+
+    /// Asks in the ring's bubble, with two buttons. No answer in 20 seconds means no.
+    private func ask(_ text: String, yes: String, no: String, _ run: @escaping () -> Void) {
+        askTurn += 1
+        let mine = askTurn
+        model.ask = Ask(text: text, yes: yes, no: no) { [weak self] ok in
+            guard let self, self.askTurn == mine else { return }
+            self.model.ask = nil
+            if ok { run() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            if let self, self.askTurn == mine, self.model.ask != nil { self.model.ask = nil }
+        }
+    }
+
+    private func short(_ s: String) -> String { s.count > 60 ? String(s.prefix(59)) + "…" : s }
+
+    /// A link without the token wants to replace the task, start one or park a note: ask first.
+    private func confirmLink(_ c: Command) {
+        switch c {
+        case .start(let task, _):
+            let on = model.core.phase != .idle && !model.isRest
+            ask(on ? "Switch to \(short(task))?" : "Start \(short(task))?", yes: on ? "Switch" : "Start", no: on ? "Keep" : "No") { [weak self] in self?.carryOut(c) }
+        case .later(let note):
+            ask("Save for later: \(short(note))?", yes: "Save", no: "Skip") { [weak self] in self?.carryOut(c) }
+        default: carryOut(c)
+        }
+    }
+
+    private func confirmAlert(_ title: String, _ info: String, button: String) -> Bool {
+        let a = NSAlert()
+        a.messageText = title; a.informativeText = info; a.alertStyle = .warning
+        a.addButton(withTitle: button).hasDestructiveAction = true
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    private func forget(_ task: String) {
+        guard confirmAlert("Forget “\(task)”?", "Every session of this task goes, with where it was left and its estimates: from the memory, its backup, Start Again and the history log. This cannot be undone.", button: "Forget") else { return }
+        companion.forget(task)
+        model.forget(task: task)
+        if let t = model.defaults.string(forKey: "tomorrowTask"), sameTaskName(t, task) { model.defaults.removeObject(forKey: "tomorrowTask") }
+    }
+
+    private func clearAllMemory() {
+        guard confirmAlert("Clear all memory?", "Every remembered session goes, with where tasks were left, the Later list, Start Again, the history log and the backups. A running timer is not touched. This cannot be undone.", button: "Clear All") else { return }
+        companion.clearAll()
+        model.clearKept()
+        model.defaults.removeObject(forKey: "tomorrowTask")
+        laterBefore = 0
+        card?.close()
+    }
+
+    /// The never record list, comma separated. Simple on purpose for now.
+    private func editNeverRecord() {
+        let a = NSAlert()
+        a.messageText = "Never Record"
+        a.informativeText = "Sites and apps that are never stored from now on, separated by commas. A site also covers its subdomains. For example: bank.com, Messages, 1Password"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = (model.defaults.stringArray(forKey: "neverRecord") ?? []).joined(separator: ", ")
+        field.placeholderString = "bank.com, Messages"
+        a.accessoryView = field
+        a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        NSApp.activate()
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        model.defaults.set(neverList(field.stringValue), forKey: "neverRecord")
     }
 
     private static var today: String { DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none) }
@@ -202,7 +279,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let text = items.first { $0.name == "task" }?.value ?? ""
             let minutes = items.first { $0.name == "minutes" }?.value.flatMap(Int.init).map { min(max($0, 1), 600) }
             let phase = model.core.phase
-            switch url.host {
+            // Any web page or app can open a link. Only one carrying this install's token (the MCP server sends it) acts freely.
+            // The rest keep what the Siri shortcuts need, and ask before replacing a task, cancelling one or parking a note.
+            let host = url.host ?? "", trusted = tokenMatches(items.first { $0.name == "t" }?.value, token)
+            switch linkGate(host, trusted: trusted) {
+            case .act: break
+            case .ignore: continue
+            case .confirm:
+                switch host {
+                case "begin": if !text.isEmpty { confirmLink(.start(task: String(text.prefix(200)), minutes: minutes)) }
+                case "later": if !text.isEmpty { confirmLink(.later(String(text.prefix(300)))) }
+                case "cancel":
+                    if phase != .idle {
+                        ask("Stop \(short(model.core.task)) without finishing?", yes: "Stop", no: "Keep") { [weak self] in
+                            if let m = self?.model, m.core.phase != .idle { m.cancel() }
+                        }
+                    }
+                default: break
+                }
+                continue
+            }
+            switch host {
             // Exact commands, used by the MCP server: no sentence to interpret.
             case "begin": if !text.isEmpty { model.start(task: String(text.prefix(200)), minutes: minutes ?? model.lastMinutes); model.peek() }
             case "add": if phase != .idle { model.extend(minutes: minutes ?? 5) }
@@ -212,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "recap": showRecap(companion.todayRecap())
             case "insights": showInsights(); return
             case "listen": listenHandsFree()
-            case "start", "say": hear(String(text.prefix(200)), asked: true)
+            case "start", "say": hear(String(text.prefix(200)), asked: true, untrusted: !trusted)
             case "done": if phase != .idle { model.done() }
             case "pause": if phase == .running { model.togglePause() }
             case "resume": if phase == .paused { model.togglePause() }
@@ -227,7 +324,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Acts on a spoken sentence. Clear commands are handled at once; a new task goes through Apple's
     /// on-device model first when that is switched on, with the built-in rules as the fallback.
     /// `asked` means it answers "What's the task?", so a name with a length is enough to switch.
-    private func hear(_ text: String, handsFree: Bool = false, asked: Bool = false) {
+    /// `untrusted` means it came in a link without the token: replacing a task or parking a note is asked about first.
+    private func hear(_ text: String, handsFree: Bool = false, asked: Bool = false, untrusted: Bool = false) {
         let rules = interpret(text, active: model.core.phase != .idle)
         // Hands free, the microphone may catch people talking nearby. Without a length, do not start or replace anything,
         // and do not keep what was said.
@@ -243,23 +341,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             say(talksAboutTime(text) ? "Didn't get that change. Nothing changed." : "Say “start \(task)” to switch.")
             return
         }
-        guard case .start = rules else { noteHeard(text, rules); carryOut(rules); return }
+        guard case .start = rules else { noteHeard(text, rules); carryOut(rules, untrusted: untrusted); return }
         Task {
             let c = await SmartInterpreter.refine(text, rules: rules, active: model.core.phase != .idle)
             noteHeard(text, c)
-            carryOut(c)
+            carryOut(c, untrusted: untrusted)
         }
     }
 
-    /// Keeps the last 50 spoken sentences and what was made of them, on this Mac only, so misreads can be traced.
+    /// For tracing misreads, and only when the defaults key debugVoiceLog is on: the last 50 spoken sentences and
+    /// what was made of them, on this Mac only. Otherwise nothing that was said is written anywhere.
     private func noteHeard(_ text: String, _ c: Command?) {
-        let url = Model.historyURL.deletingLastPathComponent().appendingPathComponent("heard.txt")
+        guard model.defaults.bool(forKey: "debugVoiceLog") else { return }
+        let url = Model.dataDir.appendingPathComponent("heard.txt")
         let old = (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").suffix(49) ?? []
         let line = "\(ISO8601DateFormatter().string(from: Date()))  \"\(text.replacingOccurrences(of: "\n", with: " "))\"  ->  \(c.map { "\($0)" } ?? "not understood, nothing changed")"
         try? (old.map(String.init) + [line]).joined(separator: "\n").appending("\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func carryOut(_ c: Command) {
+    private func carryOut(_ c: Command, untrusted: Bool = false) {
+        if untrusted, needsConfirm(c, active: model.core.phase != .idle && !model.isRest) { confirmLink(c); return }
         defer { if model.core.phase != .idle { model.peek() } }
         let phase = model.core.phase
         switch c {
@@ -319,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A hidden ring still appears for the entry box, the dial and the alarm.
     private func refresh() {
         panel.layoutPill()
-        if !ringHidden || model.talk != nil || model.setup || model.pinned || model.dialShown || model.core.phase == .finished { panel.orderFrontRegardless() }
+        if !ringHidden || model.talk != nil || model.ask != nil || model.setup || model.pinned || model.dialShown || model.core.phase == .finished { panel.orderFrontRegardless() }
         else { panel.orderOut(nil) }
     }
 
@@ -571,6 +672,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let c = self?.companion else { return }
             c.recapHour = c.recapHour == nil ? 18 : nil
         }
+        // Off: the MCP server gives assistants app names and counts only, never URLs, page titles or file paths.
+        item(mem, "Share tabs and files with assistants", on: m.defaults.bool(forKey: Self.shareKey)) { [weak self] in
+            m.defaults.set(!m.defaults.bool(forKey: Self.shareKey), forKey: Self.shareKey)
+            self?.writeState()
+        }
+        mem.addItem(.separator())
+        item(mem, "Never Record…") { [weak self] in self?.editNeverRecord() }
+        let names = companion.recentTasks
+        if !names.isEmpty {
+            let sub = NSMenu()
+            for name in names { item(sub, name) { [weak self] in self?.forget(name) } }
+            submenu(mem, "Forget a Task", sub)
+        }
+        item(mem, "Clear All Memory…") { [weak self] in self?.clearAllMemory() }
         submenu(menu, "Memory", mem)
         item(menu, ringHidden ? "Show Floating Ring" : "Hide Floating Ring") { [weak self] in self?.ringHidden.toggle() }
         let sounds = NSMenu()

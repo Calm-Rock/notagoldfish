@@ -190,4 +190,140 @@ check(advice(ins).hasPrefix("Plan launch has come back on 3 days"), "advice: com
 check(weeklyText(ins).contains("this week".capitalized.isEmpty ? "" : "This week: 3h 35m focused"), "weekly text \(weeklyText(ins).split(separator: "\n").first ?? "")")
 check(insights([], now: day0, calendar: utc).finishRate == nil && advice(insights([], now: day0, calendar: utc)).hasPrefix("A quiet week"), "empty week")
 check(changeText(120, 100) == "20% more than last week" && changeText(50, 100) == "50% less than last week", "week change words")
+
+// Trust: the memory file survives a bad read
+do {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("onetask-tests-\(UUID().uuidString)")
+    try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let store = MemoryStore(url: dir.appendingPathComponent("memory.json"))
+    let now = Date(), one = [ses("Write report", 25, 30, .done, snap: snap)], two = one + [ses("Emails", 15, 15, .done, 1)]
+    func files(_ start: String) -> [String] { ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasPrefix(start) } }
+    check(store.load(now: now) == .missing, "no memory file yet")
+    check(store.save(one, now: now) && store.load(now: now) == .read(one), "memory round trips")
+    let raw = (try? JSONSerialization.jsonObject(with: Data(contentsOf: store.url))) as? [String: Any]
+    check(raw?["version"] as? Int == 2 && (raw?["sessions"] as? [Any])?.count == 1, "memory is written as version 2")
+    check(!fm.fileExists(atPath: store.backup.path), "nothing to back up on the first save")
+    store.save(two, now: now)
+    check((try? Data(contentsOf: store.backup)).flatMap(decodeMemory) == one, "backup holds the file before the save")
+    store.save(one, now: now.addingTimeInterval(3600))
+    check((try? Data(contentsOf: store.backup)).flatMap(decodeMemory) == one, "backup is left alone within a day")
+    store.save(two, now: now.addingTimeInterval(7200))
+    store.save(one, now: now.addingTimeInterval(2 * 86400))
+    let fresher = (try? Data(contentsOf: store.backup)).flatMap(decodeMemory)
+    check(fresher == two && store.load(now: now) == .read(one), "a day later the backup is refreshed")
+    // The old format: a bare array.
+    let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+    try! enc.encode(two).write(to: store.url)
+    check(store.load(now: now) == .read(two), "version 1 memory is still read")
+    check(decodeMemory(Data("{\"version\":2,\"sessions\":[]}".utf8))?.isEmpty == true && decodeMemory(Data("[]".utf8))?.isEmpty == true && decodeMemory(Data("{}".utf8)) == nil, "memory formats")
+    // An unreadable file is copied aside, then the backup is used.
+    try! Data("{ not json".utf8).write(to: store.url)
+    check(store.load(now: now) == .restored(two), "unreadable memory falls back to the backup")
+    let kept = files("memory-unreadable-")
+    let keptText = try? String(contentsOf: dir.appendingPathComponent(kept.first ?? "x"), encoding: .utf8)
+    check(kept.count == 1 && kept[0].hasSuffix(".json") && !kept[0].contains(":"), "the unreadable file is kept as \(kept.first ?? "nothing")")
+    check(keptText == "{ not json", "and it is a true copy")
+    store.save([], now: now.addingTimeInterval(9 * 86400))
+    let stillThere = (try? Data(contentsOf: store.backup)).flatMap(decodeMemory)
+    check(stillThere == two, "an unreadable file never replaces the backup")
+    store.save(one, now: now.addingTimeInterval(18 * 86400))
+    let notEmptied = (try? Data(contentsOf: store.backup)).flatMap(decodeMemory)
+    check(notEmptied == two, "nor does an empty one")
+    try! Data("garbage".utf8).write(to: store.url)
+    try? fm.removeItem(at: store.backup)
+    check(store.load(now: now) == .fresh && files("memory-unreadable-").count == 2, "no backup: a copy is kept and it starts fresh")
+    store.save(one, now: now); store.save(two, now: now); store.rewriteBackup([])
+    check((try? Data(contentsOf: store.backup)).flatMap(decodeMemory)?.isEmpty == true, "a forgotten task leaves the backup too")
+    store.removeBackups()
+    check(!fm.fileExists(atPath: store.backup.path) && files("memory-unreadable-").isEmpty && store.load(now: now) == .read(two), "clearing removes every copy, not the file")
+
+    // later.txt
+    let later = dir.appendingPathComponent("later.txt")
+    check(readLater(later).isEmpty, "no later list yet")
+    writeLater(["Pay hosting bill", "Call mom"], to: later, now: now)
+    check(readLater(later) == ["Pay hosting bill", "Call mom"], "later list round trips")
+    try! (Data("Pay bill\n".utf8) + Data([0xFF, 0xFE]) + Data("\nCall mom\n".utf8)).write(to: later)
+    check(readLater(later).count == 3 && readLater(later).first == "Pay bill" && readLater(later).last == "Call mom", "a damaged later list keeps its notes")
+
+    // state.json
+    var core = TimerCore(); core.start(task: "A", seconds: 600, now: t0)
+    let state = StateFile(timer: core, shareDetails: true)
+    check(encodeState(state).flatMap(decodeState) == state, "state round trips")
+    let flat = encodeState(state).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+    check(flat?["task"] as? String == "A" && flat?["version"] as? Int == 2 && flat?["shareDetailsWithAssistants"] as? Bool == true, "state keeps the timer's keys at the top")
+    let old = JSONEncoder(); old.dateEncodingStrategy = .iso8601
+    check(decodeState(try! old.encode(core)) == StateFile(timer: core, shareDetails: false), "old state reads, sharing off")
+
+    // Token
+    let token = ensureToken(in: dir)
+    check(isToken(token) && token.count == 32 && ensureToken(in: dir) == token && readToken(in: dir) == token, "token is made once: 32 hex")
+    check(((try? fm.attributesOfItem(atPath: dir.appendingPathComponent("token").path))?[.posixPermissions] as? NSNumber)?.intValue == 0o600, "token is readable by the user only")
+    check(newToken() != newToken() && !isToken("xyz") && !isToken(String(repeating: "g", count: 32)), "tokens are random hex")
+    let wrong = String(token.dropLast()) + (token.hasSuffix("0") ? "1" : "0")
+    check(tokenMatches(token, token) && !tokenMatches(nil, token) && !tokenMatches("", token), "the token matches itself")
+    check(!tokenMatches(wrong, token) && !tokenMatches("", ""), "only the exact token matches")
+    try! "short".write(to: dir.appendingPathComponent("token"), atomically: true, encoding: .utf8)
+    check(readToken(in: dir) == nil && isToken(ensureToken(in: dir)), "a damaged token is replaced")
+}
+
+// Links
+check(["begin", "add", "less", "later", "cancel", "start", "done", "recap", "anything"].allSatisfy { linkGate($0, trusted: true) == .act }, "a link with the token acts")
+check(["start", "say", "listen", "done", "pause", "resume", "more", "break", "recap", "insights"].allSatisfy { linkGate($0, trusted: false) == .act }, "shortcuts and windows need no token")
+check(["begin", "later", "cancel"].allSatisfy { linkGate($0, trusted: false) == .confirm }, "replacing, parking and cancelling ask first without a token")
+check(["add", "less", "", "format"].allSatisfy { linkGate($0, trusted: false) == .ignore }, "the rest is ignored without a token")
+check(needsConfirm(.start(task: "Call the bank", minutes: 10), active: true) && !needsConfirm(.start(task: "Call the bank", minutes: 10), active: false), "a sentence may start a task, not replace one")
+check(needsConfirm(.later("Pay bill"), active: false) && !needsConfirm(.done, active: true) && !needsConfirm(.pause, active: true) && !needsConfirm(.more(5), active: true), "a sentence may not park a note unasked")
+
+// Assistants
+do {
+    var t = TimerCore()
+    check(["done", "cancel", "add", "less", "pause", "resume", "break"].allSatisfy { noOpReason($0, t, now: t0) != nil } && noOpReason("begin", t, now: t0) == nil, "nothing runs: every timer command is a no-op")
+    check(!taskRunning(t, now: t0), "idle is not a running task")
+    t.start(task: "A", seconds: 600, now: t0)
+    check(["done", "cancel", "add", "less", "pause", "break"].allSatisfy { noOpReason($0, t, now: t0) == nil } && noOpReason("resume", t, now: t0) != nil, "running: only resume is a no-op")
+    check(taskRunning(t, now: at(10)) && !taskRunning(t, now: at(700)), "a running task, until its time is long gone")
+    check(noOpReason("less", t, now: at(560)) != nil, "under a minute left: nothing to remove")
+    t.pause(now: at(100))
+    check(noOpReason("pause", t, now: at(100)) == "A is already paused." && noOpReason("resume", t, now: at(100)) == nil && taskRunning(t, now: at(9999)), "paused")
+    var b = TimerCore(); b.start(task: "Break", seconds: 300, kind: .rest, now: t0)
+    check(noOpReason("break", b, now: t0) != nil && !taskRunning(b, now: t0) && noOpReason("done", b, now: t0) == nil, "a break is not a task")
+    let hid = placeLines(snap, share: false).joined(separator: "\n"), shown = placeLines(snap, share: true).joined(separator: "\n")
+    check(hid.contains("Apps: Firefox") && hid.contains("Tabs: 2, files: 1") && hid.contains(hiddenDetails), "hidden: app names and counts")
+    check(!hid.contains("http") && !hid.contains("Doc") && !hid.contains("Data") && !hid.contains("/a.pdf"), "hidden: no URLs, titles or paths")
+    check(shown.contains("Last: Firefox: Doc") && shown.contains("<https://x.com/a>") && shown.contains("File: /a.pdf") && !shown.contains(hiddenDetails), "shared: everything")
+}
+
+// Never record
+do {
+    let list = neverList(" bank.com, Messages ,, https://Mail.Google.com/mail , messages")
+    check(list == ["bank.com", "Messages", "https://Mail.Google.com/mail"], "never list \(list)")
+    check(neverRecords(url: "https://www.bank.com/login?x=1", list) && neverRecords(url: "https://secure.bank.com:8443/", list) && neverRecords(url: "http://BANK.com", list), "host and subdomains")
+    check(!neverRecords(url: "https://notbank.com/", list) && !neverRecords(url: "https://bank.com.evil.io/", list) && !neverRecords(url: "https://example.com/bank.com", list), "other hosts are not caught")
+    check(neverRecords(url: "https://mail.google.com/mail/u/0", list) && !neverRecords(url: "https://docs.google.com/d/1", list), "an entry may be a pasted address")
+    check(neverRecords(app: "messages", list) && neverRecords(app: "Chat", id: "bank.com", list) && !neverRecords(app: "Message", list) && !neverRecords(app: "Notes", []), "apps by name or identifier")
+    check(neverRecords(file: "/Users/a/Bank.com statements/q3.pdf", list) && !neverRecords(file: "/Users/a/report.pdf", list) && !neverRecords(file: "/a/b", ["a"]), "files by path")
+    let full = Snapshot(apps: [AppRef(id: "org.mozilla.firefox", name: "Firefox"), AppRef(id: "com.apple.MobileSMS", name: "Messages")],
+                        tabs: [Tab(browser: "org.mozilla.firefox", title: "My Bank", url: "https://www.bank.com/a"), Tab(browser: "org.mozilla.firefox", title: "Doc", url: "https://docs.google.com/d/1")],
+                        files: ["/a/messages/x.txt", "/a.pdf"], last: "Firefox: My Bank - Mozilla Firefox")
+    let clean = scrub(full, never: list)
+    check(clean.apps.map(\.name) == ["Firefox"] && clean.tabs.map(\.title) == ["Doc"] && clean.files == ["/a.pdf"] && clean.last == nil, "scrub drops what is listed")
+    check(scrub(full, never: []) == full && scrub(full, never: ["  "]) == full && scrub(snap, never: list) == snap, "nothing listed, nothing dropped")
+    check(scrub(full, never: ["Firefox"]).tabs.isEmpty && scrub(full, never: ["org.mozilla.firefox"]).tabs.isEmpty && scrub(full, never: ["Firefox"]).last == nil, "a listed browser takes its tabs along")
+    check(privateWindow("Cats - YouTube - Mozilla Firefox Private Browsing") && privateWindow("Inbox - Google Chrome (Incognito)") && !privateWindow("Q3 report - Google Docs"), "private windows by title")
+}
+
+// Forgetting
+do {
+    let all = [ses("Write report", 25, 30, .done), ses("Emails", 15, 15, .done, 1), ses("write report ", 25, 20, .stopped, 2, snap: snap), ses("Writing reports", 25, 30, .done, 3)]
+    check(recentTaskNames(all) == ["Writing reports", "write report ", "Emails"], "recent names, newest first, once each")
+    check(recentTaskNames((0..<20).map { ses("Task \($0)", 5, 5, .done) }).count == 12, "at most twelve")
+    let left = forgetting("Write Report", in: all)
+    check(left.map(\.task) == ["Emails", "Writing reports"] && left.allSatisfy { $0.snapshot == nil }, "forgets that exact task and what it had open")
+    check(usualMinutes(for: "Write report", in: forgetting("Write report", in: hist), now: day0) == nil, "its estimate goes with it")
+    let csv = "finished_at,minutes,task\n2026-01-01T10:00:00Z,25,\"Write report\"\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\n2026-01-02T10:00:00Z,30,\"write report\"\n"
+    check(csvForgetting("Write report", in: csv) == "finished_at,minutes,task\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\n", "history log forgets the task")
+    check(csvForgetting("Emails, \"urgent\"", in: csv).split(separator: "\n").count == 3 && csvForgetting("task", in: csv) == csv, "quoted names, and the heading stays")
+}
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

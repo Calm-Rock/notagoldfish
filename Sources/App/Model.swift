@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// A yes or no question shown in the ring's bubble, e.g. "Switch to Call the bank?" with Switch and Keep.
+struct Ask {
+    let text: String, yes: String, no: String
+    let answer: (Bool) -> Void
+}
+
 @MainActor
 final class Model: ObservableObject {
     static let presets: [(min: Int, hint: String)] = [
@@ -13,6 +19,7 @@ final class Model: ObservableObject {
     @Published private(set) var now = Date()
     @Published var setup = false { didSet { if setup != oldValue { onLayout?() } } }
     @Published var talk: String? { didSet { if (talk == nil) != (oldValue == nil) { onLayout?() } } }   // text of the listening bubble
+    @Published var ask: Ask? { didSet { if (ask == nil) != (oldValue == nil) { onLayout?() } } }      // a question in the bubble
     @Published var talkLive = false
     @Published var talkIcon = "mic.fill"
     var onChange: (() -> Void)?
@@ -244,11 +251,34 @@ final class Model: ObservableObject {
         return dir.appendingPathComponent("history.csv")
     }
 
+    static var dataDir: URL { historyURL.deletingLastPathComponent() }
+
     /// Thoughts put aside during a task, one per line.
-    private static var laterURL: URL { historyURL.deletingLastPathComponent().appendingPathComponent("later.txt") }
+    private static var laterURL: URL { dataDir.appendingPathComponent("later.txt") }
     var later: [String] {
-        get { ((try? String(contentsOf: Self.laterURL, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
-        set { try? (newValue.joined(separator: "\n") + "\n").write(to: Self.laterURL, atomically: true, encoding: .utf8) }
+        get { readLater(Self.laterURL) }
+        set { writeLater(newValue, to: Self.laterURL, now: Date()) }
+    }
+
+    // MARK: Forgetting
+
+    /// Takes one task out of everything kept outside the memory: Start Again, the entry box and the history log.
+    func forget(task: String) {
+        defaults.set(recents.filter { r in r.split(separator: "\t", maxSplits: 1).last.map { !sameTaskName(String($0), task) } ?? true }, forKey: "recents")
+        if sameTaskName(parseEntry(draft).task, task) { draft = "" }
+        if sameTaskName(lastTask, task), core.phase == .idle { lastTask = "" }
+        if let csv = try? String(contentsOf: Self.historyURL, encoding: .utf8) {
+            try? csvForgetting(task, in: csv).write(to: Self.historyURL, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// The Later list, Start Again and the history log, all gone. The timer itself is left alone.
+    func clearKept() {
+        defaults.removeObject(forKey: "recents")
+        draft = ""
+        if core.phase == .idle { lastTask = "" }
+        for name in ["later.txt", "history.csv", "heard.txt"] { try? FileManager.default.removeItem(at: Self.dataDir.appendingPathComponent(name)) }
+        removeQuarantined(of: Self.laterURL)
     }
 
     private static func day(_ d: Date) -> String {

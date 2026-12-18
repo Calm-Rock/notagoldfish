@@ -12,24 +12,32 @@ enum Places {
 
     // MARK: Capture
 
-    static func capture(apps used: [String], front: String?) -> Snapshot {
+    /// `never` is the never record list: apps on it are not looked at, and matching tabs and files are dropped.
+    /// Private browsing windows are never recorded.
+    static func capture(apps used: [String], front: String?, never: [String] = []) -> Snapshot {
         var snap = Snapshot()
         let running = used.compactMap { id in NSRunningApplication.runningApplications(withBundleIdentifier: id).first }
+            .filter { !neverRecords(app: $0.localizedName ?? "", id: $0.bundleIdentifier ?? "", never) }
+        let kept = Set(running.compactMap(\.bundleIdentifier))
+        func isPrivate(_ app: NSRunningApplication) -> Bool { windowTitle(of: app).map(privateWindow) ?? false }
         snap.apps = running.prefix(3).compactMap { a in a.bundleIdentifier.map { AppRef(id: $0, name: a.localizedName ?? $0) } }
-        for id in used.prefix(3) {
+        for id in used.prefix(3) where kept.contains(id) {
             switch id {
-            case firefox: snap.tabs += firefoxTabs(allWindows: false)
+            case firefox:
+                // A private window's tabs are not in the session file; what is there belongs to another window.
+                if let app = running.first(where: { $0.bundleIdentifier == firefox }), !isPrivate(app) { snap.tabs += firefoxTabs(allWindows: false) }
             case chrome, safari: snap.tabs += scriptedTabs(id, allWindows: false)
             default: break
             }
         }
-        snap.tabs = Array(snap.tabs.prefix(maxTabs))
         if AXIsProcessTrusted() {
-            snap.files = running.prefix(3).compactMap { document(of: $0) }
-            if let f = running.first(where: { $0.bundleIdentifier == front }) ?? running.first, let title = windowTitle(of: f), !title.isEmpty {
+            snap.files = running.prefix(3).compactMap { isPrivate($0) ? nil : document(of: $0) }
+            if let f = running.first(where: { $0.bundleIdentifier == front }) ?? running.first, let title = windowTitle(of: f), !title.isEmpty, !privateWindow(title) {
                 snap.last = "\(f.localizedName ?? "App"): \(title)"
             }
         }
+        snap = scrub(snap, never: never)
+        snap.tabs = Array(snap.tabs.prefix(maxTabs))
         if snap.last == nil, let t = snap.tabs.first { snap.last = t.title }
         return snap
     }
@@ -87,14 +95,18 @@ enum Places {
         guard mayScript(id) else { return [] }
         let windows = allWindows ? "windows" : "{front window}"
         let (url, title) = id == safari ? ("URL", "name") : ("URL", "title")
+        // Incognito windows are never read. Only Chrome's windows have a mode.
+        let normal = id == chrome ? "mode of w is not \"incognito\"" : "true"
         let src = """
             set out to {}
             tell application id "\(id)"
             if (count of windows) is 0 then return out
             repeat with w in \(windows)
+            if \(normal) then
             repeat with t in tabs of w
             set end of out to (\(url) of t as text) & (ASCII character 9) & (\(title) of t as text)
             end repeat
+            end if
             end repeat
             end tell
             return out

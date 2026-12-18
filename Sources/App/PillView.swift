@@ -21,6 +21,7 @@ struct PillView: View {
     @ObservedObject var m: Model
 
     static func size(_ m: Model) -> NSSize {
+        if m.ask != nil { return NSSize(width: 372 + margin * 2, height: 60 + margin * 2) }
         if m.talk != nil { return NSSize(width: 300 + margin * 2, height: 60 + margin * 2) }
         if m.setup { return NSSize(width: 312 + margin * 2, height: (m.hint == nil ? 84 : 110) + margin * 2) }
         let d = m.dialShown ? dial + margin * 2 : dot + dotMargin * 2
@@ -29,7 +30,19 @@ struct PillView: View {
 
     var body: some View {
         Group {
-            if let talk = m.talk {
+            if let ask = m.ask {
+                // A link from outside wants to change something: nothing happens until one of these is clicked.
+                HStack(spacing: 6) {
+                    Text(ask.text).font(.system(size: 13.5, weight: .medium)).lineLimit(2).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
+                    Chip(title: ask.no, filled: false) { ask.answer(false) }.frame(width: 58)
+                    Chip(title: ask.yes, filled: true) { ask.answer(true) }.frame(width: 66)
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .glass(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .padding(Self.margin)
+            } else if let talk = m.talk {
                 HStack(spacing: 12) {
                     Ring(fraction: 1, mood: .focus, moving: m.talkLive, lineWidth: 5)
                         .frame(width: 28, height: 28)

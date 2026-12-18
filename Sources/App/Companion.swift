@@ -7,7 +7,8 @@ import AppKit
 final class Companion {
     private(set) var sessions: [Session] = []
     private let model: Model
-    private let url: URL
+    private let store: MemoryStore
+    private var canSave = true                           // false when the file could be neither read nor copied
     private let say: (String, String) -> Void          // message, symbol
     var showLater: (([String], String) -> Void)?       // notes, task they were parked during
     var showRecap: ((Recap) -> Void)?
@@ -36,7 +37,7 @@ final class Companion {
     init(model: Model, say: @escaping (String, String) -> Void) {
         self.model = model
         self.say = say
-        url = Model.historyURL.deletingLastPathComponent().appendingPathComponent("memory.json")
+        store = MemoryStore(url: Model.dataDir.appendingPathComponent("memory.json"))
         load()
         // A session left open by a quit or crash: carry on if that task is still running, otherwise close it.
         if let i = sessions.indices.last, sessions[i].outcome == .open {
@@ -126,9 +127,11 @@ final class Companion {
         let used = usage.filter { $0.value >= 20 }.sorted { $0.value > $1.value }.map(\.key).filter { id in
             !strayed.contains(NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName ?? id) && !strayed.contains(id)
         }
-        let snap = Places.capture(apps: used, front: front?.id)
-        return snap
+        return Places.capture(apps: used, front: front?.id, never: never)
     }
+
+    /// Hosts and app names that are never stored ("Never Record…" in the menu).
+    private var never: [String] { model.defaults.stringArray(forKey: "neverRecord") ?? [] }
 
     // MARK: Where was I
 
@@ -181,7 +184,7 @@ final class Companion {
         if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 120, scale == 1 { closeDrift(); return }
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: f.id).first
         var key: String?, limit: TimeInterval = 5 * 60 * scale
-        if let app, let title = Places.windowTitle(of: app), let site = distraction(inTitle: title, task: model.core.task) { key = site; limit = 3 * 60 * scale }
+        if let app, let title = Places.windowTitle(of: app), !privateWindow(title), let site = distraction(inTitle: title, task: model.core.task) { key = site; limit = 3 * 60 * scale }
         else if !locked(), !Self.neverDrift.contains(f.id), Date().timeIntervalSince(startedAt) > 180 * scale {
             // The task's apps are the ones it was started in, plus what it used last time.
             let home = Set(early.filter { $0.value >= 30 * scale }.map(\.key))
@@ -200,7 +203,9 @@ final class Companion {
         defer { drift = nil }
         guard let d = drift, let i = current else { return }
         let m = Int(Date().timeIntervalSince(d.since) / 60)
-        if m >= 2 { sessions[i].drifts.append(Drift(at: d.since, what: d.key, minutes: m)); save() }
+        // Never recorded: a listed app by name, a listed site by its host ("youtube.com" covers YouTube).
+        let listed = neverRecords(app: d.key, never) || neverRecords(url: d.key.lowercased().replacingOccurrences(of: " ", with: "") + ".com", never)
+        if m >= 2, !listed { sessions[i].drifts.append(Drift(at: d.since, what: d.key, minutes: m)); save() }
     }
 
     // MARK: Recap
@@ -239,12 +244,13 @@ final class Companion {
     // MARK: Storage
 
     private func load() {
-        if let d = try? Data(contentsOf: url) {
-            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-            sessions = (try? dec.decode([Session].self, from: d)) ?? []
-            return
+        switch store.load(now: Date()) {
+        case .read(let s): sessions = s; return
+        case .restored(let s): sessions = s; save(); return      // the unreadable file was copied aside first
+        case .locked: canSave = false; return                    // could not even be copied: leave it untouched this run
+        case .fresh, .missing: break
         }
-        // First run with memory: learn from the focus history kept so far.
+        // First run with memory, or starting again after an unreadable file: learn from the focus history kept so far.
         let csv = (try? String(contentsOf: Model.historyURL, encoding: .utf8)) ?? ""
         let iso = ISO8601DateFormatter()
         for line in csv.split(separator: "\n").dropFirst() {
@@ -258,8 +264,31 @@ final class Companion {
     }
 
     private func save() {
+        guard canSave else { return }
         if sessions.count > 3000 { let cut = sessions.count - 3000; sessions.removeFirst(cut); current = current.map { $0 - cut } }
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(sessions).write(to: url, options: .atomic)
+        store.save(sessions, now: Date())
+    }
+
+    // MARK: Forgetting
+
+    var recentTasks: [String] { recentTaskNames(sessions) }
+
+    /// Removes every session of this task, with what it had open. The backup forgets it too.
+    func forget(_ task: String) {
+        let open = current.map { sessions[$0].id }
+        sessions = forgetting(task, in: sessions)
+        current = open.flatMap { id in sessions.firstIndex { $0.id == id } }     // a forgotten task still running is no longer followed
+        if current == nil { usage = [:]; early = [:]; drift = nil }
+        save()
+        store.rewriteBackup(sessions)
+    }
+
+    /// Everything remembered, and every copy of it. The timer keeps running, unrecorded.
+    func clearAll() {
+        sessions = []; current = nil
+        usage = [:]; early = [:]; drift = nil
+        canSave = true       // asked for by name, so an unreadable file may go too
+        save()
+        store.removeBackups()
     }
 }

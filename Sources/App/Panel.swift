@@ -127,7 +127,7 @@ final class PillPanel: NSPanel {
                                                  eventNumber: e.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(away) }
                 return
             }
-            if downAt != nil, model.core.phase == .idle, !model.setup, !model.dialShown { open(); return }
+            if downAt != nil, model.core.phase == .idle, !model.setup, !model.dialShown, model.ask == nil { open(); return }   // a question's buttons get their click
         default: break
         }
         super.sendEvent(e)
