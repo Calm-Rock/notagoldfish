@@ -193,7 +193,7 @@ final class Companion {
         guard let d = drift, Date().timeIntervalSince(d.since) >= limit, Date().timeIntervalSince(lastNudge) > 10 * 60 * scale else { return }
         lastNudge = Date()
         model.peek()
-        say("Still on \(model.core.task)? \(max(1, Int(Date().timeIntervalSince(d.since) / 60))) min on \(key).", "fish")
+        say("Still on \(model.core.task)? \(max(1, Int(Date().timeIntervalSince(d.since) / scale / 60))) min on \(key).", "fish")   // scaled tests show the minutes they stand for
     }
 
     private func closeDrift() {
