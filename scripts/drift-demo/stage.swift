@@ -87,6 +87,7 @@ vid.title = "Lo-fi beats to study to - YouTube"; let vidView = Video(); vid.cont
 let A = Double(CommandLine.arguments.dropFirst().first ?? "") ?? 4      // video opens
 let B = Double(CommandLine.arguments.dropFirst(2).first ?? "") ?? 19    // back to work
 let END = B + 4
+back.level = .floating; for w in [doc, vid] { w.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1) }
 back.orderFrontRegardless(); doc.makeKeyAndOrderFront(nil)
 app.activate(ignoringOtherApps: true)
 Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in

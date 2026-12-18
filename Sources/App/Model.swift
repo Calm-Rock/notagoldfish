@@ -5,7 +5,7 @@ import SwiftUI
 final class Model: ObservableObject {
     static let presets: [(min: Int, hint: String)] = [
         (5, "Just get started"), (15, "Quick task"), (20, "Short focus"),
-        (25, "Pomodoro"), (50, "Deep work"), (90, "Full deep session"),
+        (25, "Focus block"), (50, "Deep work"), (90, "Full deep session"),
     ]
     static let sounds = ["Glass", "Hero", "Ping", "Submarine", "Blow", "Funk", "Sosumi"]
 
