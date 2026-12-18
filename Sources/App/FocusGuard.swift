@@ -24,6 +24,7 @@ final class FocusGuard {
     private var on = false, turn = 0, skip: String?
     private var used: [String] = []       // apps used while settling, latest last
     private var current: String?          // the allowed app used last
+    private var place: String?            // the permitted app the user was last really in, always allowed ones included
     private var lastTold = Date.distantPast
     private var tabTimer: Timer?
     private var asked: Set<String> = [], scriptable: Set<String> = []     // browsers asked about, and those that may be controlled
@@ -43,7 +44,11 @@ final class FocusGuard {
         self.tell = tell
         if let d = model.defaults.data(forKey: "focusGuard") { saved = try? JSONDecoder().decode(Saved.self, from: d) }
         // Relaunched mid task: carry on if it was locked. Never take over a task that began without focus mode.
-        if wanted { if let s = saved, s.task == model.core.task, s.locked { on = true; current = s.allowed.last; watchTabs() } else { skip = model.core.task } }
+        if wanted { if let s = saved, s.task == model.core.task, s.locked {
+            on = true; current = s.allowed.last
+            if let front = NSWorkspace.shared.frontmostApplication { remember(front) }
+            watchTabs()
+        } else { skip = model.core.task } }
     }
 
     private var wanted: Bool { enabled && model.core.phase == .running && !model.isRest && (!isTest || testOnly != nil) }
@@ -64,8 +69,8 @@ final class FocusGuard {
         if saved?.locked == true { showHidden() }                                       // switched straight from another task
         saved = Saved(task: model.core.task, allowed: [], hidden: [], locked: false)
         stopTabs()
-        used = []
-        if let front { note(front) }
+        used = []; place = nil
+        if let front { note(front); remember(front) }
         let mine = turn
         // After the dial has shown the new task.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) { [weak self] in
@@ -76,13 +81,15 @@ final class FocusGuard {
             self.saved?.allowed = Array(self.used.suffix(self.mostApps))
             self.lock()
             let names = self.allowed.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.localizedName }
-            self.tell("Locked: \(names.isEmpty ? "everything" : names.joined(separator: " + ")) until you finish.")
+            let place = self.place.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.localizedName ?? knownAppNames[$0] }
+            self.tell(lockedText(apps: names, place: place))
         }
     }
 
     private func lock() {
         saved?.locked = true
         if current.map({ allowed.contains($0) }) != true { current = allowed.last }
+        if let p = place, !fits(p) { place = nil }          // used while settling but not kept
         let visible = Self.appsWithWindows()
         for app in NSWorkspace.shared.runningApplications where guards(app) && !app.isHidden && visible.contains(app.processIdentifier) {
             guard let id = app.bundleIdentifier, !allowed.contains(id) else { continue }
@@ -122,10 +129,18 @@ final class FocusGuard {
         used.append(id)
     }
 
+    /// Whether an app is somewhere the user may be: kept (or, while settling, used) or always allowed, but not Finder, System Settings or this app.
+    private func fits(_ id: String) -> Bool { isPlace(id, allowed: locked ? allowed : used, exempt: exempt, me: Bundle.main.bundleIdentifier) }
+    private func remember(_ app: NSRunningApplication) {
+        if app.activationPolicy == .regular, app != .current, let id = app.bundleIdentifier, fits(id) { place = id }
+    }
+
     /// Call when another app comes to the front.
     func activated(_ app: NSRunningApplication) {
         guard on, let id = app.bundleIdentifier else { return }
-        guard locked else { note(app); return }
+        if !locked { note(app) }
+        remember(app)
+        guard locked else { return }
         if allowed.contains(id) { current = id; return }
         guard guards(app) else { return }
         saved?.hidden.insert(id)
@@ -154,18 +169,20 @@ final class FocusGuard {
         }
     }
 
+    /// Back to where the user was. Opens nothing if none of it is running (never Finder): macOS brings up the next app.
     private func goBack(from app: NSRunningApplication) {
-        let running = ([current].compactMap { $0 } + allowed.reversed()).lazy.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first }
-        let target = running.first?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
-        if let target { NSWorkspace.shared.openApplication(at: target, configuration: .init()) }
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        guard let id = backTo(place: place, current: current, allowed: allowed, exempt: exempt, me: Bundle.main.bundleIdentifier, running: running),
+              let target = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.bundleURL else { return }
+        NSWorkspace.shared.openApplication(at: target, configuration: .init())
     }
 
     /// From the menu: a wrong pick can be swapped, but never more than the setting allows at once.
     func toggle(_ app: NSRunningApplication) {
         guard locked, let id = app.bundleIdentifier else { return }
-        if allowed.contains(id) { saved?.allowed.removeAll { $0 == id }; if current == id { current = allowed.last }; saved?.hidden.insert(id); hide(app) }
+        if allowed.contains(id) { saved?.allowed.removeAll { $0 == id }; if current == id { current = allowed.last }; if place == id { place = nil }; saved?.hidden.insert(id); hide(app) }
         else if allowed.count < mostApps {
-            saved?.allowed.append(id); saved?.hidden.remove(id); app.unhide(); current = id; goBack(from: app)
+            saved?.allowed.append(id); saved?.hidden.remove(id); app.unhide(); current = id; place = id; goBack(from: app)
         }
         watchTabs()
     }

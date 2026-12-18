@@ -370,6 +370,19 @@ do {
     check(firstLaunchDefaults(launchedBefore: true) == ["wakePhrase": true], "an update keeps the wake phrase")
     check(!defaultAlwaysAllowed.contains("com.electron.wispr-flow") && defaultAlwaysAllowed.contains("com.apple.Terminal") && defaultAlwaysAllowed.contains("us.zoom.xos"), "always allowed: calls and terminals")
     check(defaultAlwaysAllowed.allSatisfy { knownAppNames[$0] != nil }, "every default has a name")
+    let term = "com.apple.Terminal", code = "com.microsoft.VSCode", safari = "com.apple.Safari", me = "ai.notagoldfish"
+    let ex = systemAllowed.union(defaultAlwaysAllowed), all: Set = [term, code, safari, me, "com.apple.finder", "com.apple.systempreferences"]
+    check(isPlace(term, allowed: [], exempt: ex, me: me) && isPlace(code, allowed: [code], exempt: ex, me: me) && !isPlace(safari, allowed: [code], exempt: ex, me: me), "a place is kept or always allowed")
+    check(!isPlace("com.apple.finder", allowed: ["com.apple.finder"], exempt: ex, me: me) && !isPlace("com.apple.systempreferences", allowed: [], exempt: ex, me: me) && !isPlace(me, allowed: [me], exempt: ex.union([me]), me: me), "never Finder, System Settings or this app")
+    check(backTo(place: term, current: nil, allowed: [], exempt: ex, me: me, running: all) == term, "only Terminal used: back to Terminal")
+    check(backTo(place: term, current: nil, allowed: [], exempt: ex, me: me, running: []) == nil, "nothing running: open nothing")
+    check(backTo(place: nil, current: nil, allowed: [], exempt: ex, me: me, running: all) == nil, "no place: never Finder")
+    check(backTo(place: "com.apple.finder", current: "com.apple.systempreferences", allowed: [], exempt: ex, me: me, running: all) == nil, "Finder and System Settings are never chosen")
+    check(backTo(place: safari, current: safari, allowed: [code], exempt: ex, me: me, running: all) == code, "a removed app is never chosen")
+    check(backTo(place: term, current: code, allowed: [safari, code], exempt: ex, me: me, running: all) == term, "the place comes first")
+    check(backTo(place: term, current: code, allowed: [safari, code], exempt: ex, me: me, running: [safari]) == safari, "then the latest running allowed app")
+    check(lockedText(apps: [], place: "Terminal") == "Locked: Terminal until you finish." && lockedText(apps: ["Xcode", "Safari"], place: "Terminal") == "Locked: Xcode + Safari until you finish."
+          && lockedText(apps: [], place: nil) == "Locked: everything until you finish.", "locked message names the place when no app was kept")
 }
 
 // Task name autocomplete

@@ -36,6 +36,24 @@ func overLimitText(_ tabs: Int) -> String { "That's tab \(tabs). Close one?" }
 /// Never hidden by Focus mode and not listed: needed to answer a system question.
 let systemAllowed: Set<String> = ["com.apple.finder", "com.apple.systempreferences"]
 
+/// Whether Focus mode may send the user back to an app: one the task keeps, or an always allowed one,
+/// but never Finder, System Settings or this app (opening those only pops up a window).
+func isPlace(_ id: String, allowed: [String], exempt: Set<String>, me: String?) -> Bool {
+    id != me && !systemAllowed.contains(id) && (allowed.contains(id) || exempt.contains(id))
+}
+
+/// Where to go when a locked app comes up: the first running of the last place, the allowed app used last, then the allowed apps, latest first.
+/// Nil when none is running: hiding the locked app is enough, and nothing is ever launched.
+func backTo(place: String?, current: String?, allowed: [String], exempt: Set<String>, me: String?, running: Set<String>) -> String? {
+    ([place, current].compactMap { $0 } + allowed.reversed()).first { running.contains($0) && isPlace($0, allowed: allowed, exempt: exempt, me: me) }
+}
+
+/// Names what a task kept, or the place the user is in when it kept no app.
+func lockedText(apps: [String], place: String?) -> String {
+    let shown = apps.isEmpty ? place.map { [$0] } ?? [] : apps
+    return "Locked: \(shown.isEmpty ? "everything" : shown.joined(separator: " + ")) until you finish."
+}
+
 /// The always allowed list a new install starts with: calls, and terminals so coding agents stay reachable.
 let defaultAlwaysAllowed = ["us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams", "com.tinyspeck.slackmacgap", "com.apple.FaceTime",
                             "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable"]
