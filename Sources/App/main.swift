@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         companion.locked = { [weak self] in self?.focus.locked ?? false }
         companion.showLater = { [weak self] notes, task in self?.showLater(notes, task: task) }
         companion.showRecap = { [weak self] r in self?.showRecap(r) }
+        companion.showWeekly = { [weak self] w in self?.showWeekly(w) }
         for n in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.offerTomorrow() }
@@ -93,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = args.firstIndex(of: "--start"), args.count > i + 2, let s = Double(args[i + 2]) {
             model.start(task: args[i + 1], minutes: max(1, Int(s / 60)), seconds: s)
         }
-        refresh(); updateStatus()
+        refresh(); updateStatus(); writeState()
         if let i = args.firstIndex(of: "--say") { args[(i + 1)...].enumerated().forEach { n, t in   // for manual testing
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(n) * 1.5) { self.hear(t) } } }
         if let i = args.firstIndex(of: "--hear-file"), args.count > i + 1 {       // for testing without a microphone
@@ -115,6 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if args.contains("--setup") { panel.open() }
         if args.contains("--recap") { showRecap(companion.todayRecap()) }
         if args.contains("--later") { showLater(model.later, task: model.core.task) }
+        if args.contains("--weekly") { showWeekly(companion.insightsNow()) }
+        if args.contains("--insights") { showInsights() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.offerTomorrow() }
     }
 
@@ -151,6 +154,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }, close: { [weak self] in self?.card?.close() }))
     }
 
+    private var insightsWindow: InsightsWindow?
+
+    private func showWeekly(_ w: Insights) {
+        showCard(WeeklyCard(data: w, open: { [weak self] in self?.card?.close(); self?.showInsights() }, close: { [weak self] in self?.card?.close() }))
+    }
+
+    /// 1 to 9: the week from the memory, in one window.
+    private func showInsights() {
+        insightsWindow?.close()
+        let w = InsightsWindow(companion.insightsNow()) { [weak self] task, minutes in
+            guard let self else { return }
+            self.insightsWindow?.close()
+            if self.model.core.phase == .idle { self.model.start(task: task, minutes: minutes) } else { self.model.draft = task; self.panel.open() }
+        }
+        insightsWindow = w
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    /// The timer as it stands, for the MCP server and anything else on this Mac that wants to read it.
+    private func writeState() {
+        let url = Model.historyURL.deletingLastPathComponent().appendingPathComponent("state.json")
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        try? enc.encode(model.core).write(to: url, options: .atomic)
+    }
+
     private static var today: String { DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none) }
 
     /// The morning after a recap: the task picked to start with is waiting in the entry box.
@@ -169,9 +198,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func application(_ a: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "onetask" {
-            let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "task" }?.value ?? ""
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let text = items.first { $0.name == "task" }?.value ?? ""
+            let minutes = items.first { $0.name == "minutes" }?.value.flatMap(Int.init).map { min(max($0, 1), 600) }
             let phase = model.core.phase
             switch url.host {
+            // Exact commands, used by the MCP server: no sentence to interpret.
+            case "begin": if !text.isEmpty { model.start(task: String(text.prefix(200)), minutes: minutes ?? model.lastMinutes); model.peek() }
+            case "add": if phase != .idle { model.extend(minutes: minutes ?? 5) }
+            case "less": if phase == .running || phase == .paused { model.shorten(minutes: minutes ?? 5) }
+            case "later": if !text.isEmpty { carryOut(.later(String(text.prefix(300)))) }
+            case "cancel": if phase != .idle { model.cancel() }
+            case "recap": showRecap(companion.todayRecap())
+            case "insights": showInsights(); return
             case "listen": listenHandsFree()
             case "start", "say": hear(String(text.prefix(200)), asked: true)
             case "done": if phase != .idle { model.done() }
@@ -240,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .later(let note): model.later.append(note); companion.parked(note); say("Saved for later: \(note)"); return
         case .whereWasI: companion.whereWasI(); return
         case .recap: showRecap(companion.todayRecap()); return
+        case .week: showInsights(); return
         case .nothing: break
         }
         switch c {      // show what the change came to
@@ -263,6 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func timerChanged() {
+        writeState()
         focus.update(front: NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 } ?? lastFront)
         guard model.core.phase == .idle || model.isRest else { return }
         laterBefore = model.later.count
@@ -495,6 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             submenu(menu, "Where Was I?", sub)
         }
         item(menu, "Today’s Recap…") { [weak self] in self.map { $0.showRecap($0.companion.todayRecap()) } }
+        item(menu, "Insights…") { [weak self] in self?.showInsights() }
         let later = m.later
         if !later.isEmpty {
             let sub = NSMenu()
@@ -525,7 +567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.defaults.set(!(m.defaults.object(forKey: "reopen") as? Bool ?? true), forKey: "reopen")
         }
         item(mem, "Drift Check", on: companion.driftCheck) { [weak self] in self?.companion.driftCheck.toggle() }
-        item(mem, "Evening Recap at 6 PM", on: companion.recapHour != nil) { [weak self] in
+        item(mem, "Evening Recap at 6 PM (Week on Sundays)", on: companion.recapHour != nil) { [weak self] in
             guard let c = self?.companion else { return }
             c.recapHour = c.recapHour == nil ? 18 : nil
         }

@@ -22,6 +22,8 @@ fi
 
 swiftc $FLAGS Sources/Core/*.swift Tests/main.swift -o "$B/tests" && "$B/tests"
 swiftc $FLAGS Sources/Core/*.swift Sources/App/*.swift -o "$APP"/Contents/MacOS/OneTask
+# The MCP server ships inside the app, so it always matches the app's data format.
+swiftc $FLAGS Sources/Core/*.swift Sources/MCP/main.swift -o "$APP"/Contents/MacOS/goldfish-mcp
 for s in 16 32 128 256 512; do
   sips -z $s $s brand/icon.png --out "$B/icon.iconset/icon_${s}x$s.png" >/dev/null
   sips -z $((s*2)) $((s*2)) brand/icon.png --out "$B/icon.iconset/icon_${s}x$s@2x.png" >/dev/null
@@ -51,6 +53,7 @@ cat > "$APP"/Contents/Info.plist <<P
 P
 # Without a developer certificate each build looks like a new app to macOS, which then asks for the microphone again.
 # Naming the app by identifier alone keeps the permission across updates.
+codesign --force --sign - --identifier local.onetask.mcp "$APP"/Contents/MacOS/goldfish-mcp
 codesign --force --sign - -r='designated => identifier "local.onetask.app"' "$APP"
 echo "Built $APP"
 

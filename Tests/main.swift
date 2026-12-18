@@ -156,4 +156,38 @@ check(r.done.map(\.task) == ["Writing reports", "Emails"] || r.done.map(\.task) 
 check(r.done.first { $0.task == "Writing reports" }?.minutes == 55, "minutes of one task add up")
 check(r.unfinished == ["Plan launch"] && r.parked == ["Pay hosting bill"] && r.drifts.first?.what == "YouTube", "unfinished, parked, drift")
 check(recapText(r, day: "Fri").contains("1h 30m focused"), "recap text")
+
+// Insights
+say("How did this week go?", .week, active: false); say("show my insights", .week); say("weekly recap", .week); say("how did today go", .recap)
+let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+func dses(_ t: String, _ planned: Int, _ spent: Int, _ o: Outcome, day: Int, hour: Int = 10, parked: [String] = [], drifts: [Drift] = []) -> Session {
+    ses(t, planned, spent, o, Double(-day * 24 + hour - 8), parked: parked, drifts: drifts)      // day0 is 08:00 UTC
+}
+let wk = [dses("Write report", 30, 45, .done, day: 1), dses("Writing the report", 30, 40, .done, day: 2), dses("write reports", 30, 42, .done, day: 9),
+          dses("Emails", 20, 15, .done, day: 0, hour: 11), dses("Emails", 20, 16, .done, day: 3, hour: 11), dses("emails", 20, 14, .done, day: 4, hour: 10),
+          dses("Plan launch", 50, 20, .stopped, day: 0, hour: 16, parked: ["Pay hosting bill"], drifts: [Drift(at: day0, what: "YouTube", minutes: 12)]),
+          dses("Plan launch", 50, 25, .switched, day: 2, hour: 16, drifts: [Drift(at: day0, what: "YouTube", minutes: 20), Drift(at: day0, what: "Slack", minutes: 5)]),
+          dses("Plan the launch", 50, 30, .switched, day: 5, hour: 17),
+          dses("Pay hosting bill", 10, 10, .done, day: 0, hour: 17),
+          dses("Old thing", 25, 25, .done, day: 40)]
+let ins = insights(wk, now: day0.addingTimeInterval(10 * 3600), calendar: utc)
+check(ins.days.count == 14 && ins.days.last!.minutes == 15 + 20 + 10, "today's bar \(ins.days.last!.minutes)")
+check(ins.thisWeek == 45 + 40 + 15 + 16 + 14 + 20 + 25 + 30 + 10 && ins.lastWeek == 42, "this week \(ins.thisWeek), last \(ins.lastWeek)")
+check(ins.estimates.first { taskKey($0.task) == taskKey("write report") }.map { $0.planned == 30 && $0.spent == 42 } == true, "report estimate is median")
+check(ins.estimates.contains { taskKey($0.task) == "email" && $0.ratio < 1 }, "emails come in under")
+check(estimateText(Estimate(task: "Reports", count: 3, planned: 30, spent: 42)) == "Reports: runs 40% over (plan 30, takes 42)", "estimate words")
+check(ins.drifts.first == DriftTotal(what: "YouTube", minutes: 32) && ins.driftThisWeek == 37, "drift totals")
+check(ins.outcomes[.done] == 6 && ins.outcomes[.switched] == 2 && ins.finishRate.map { abs($0 - 6.0 / 9) < 0.01 } == true, "finish rate")
+check(ins.comebacks.first?.days == 3 && taskKey(ins.comebacks.first!.task) == taskKey("plan launch"), "plan launch keeps coming back")
+check(!ins.comebacks.contains { taskKey($0.task) == taskKey("write report") }, "finished tasks are not comebacks")
+check(ins.switchesThisWeek == 2 && ins.switchesToday == 0 && ins.activeDays == 6, "switching \(ins.switchesThisWeek) \(ins.activeDays)")
+check(ins.parked == 1 && ins.parkedStarted == 1, "parked note became a task")
+check(bestHoursText(ins.hours) == "Your finished sessions cluster 10 AM to 12 PM.", "best hours \(bestHoursText(ins.hours) ?? "nil")")
+let fixes = [dses("Fix bug", 20, 20, .stopped, day: 8), dses("Fix bug", 20, 20, .done, day: 6), dses("Fix bug", 20, 20, .stopped, day: 5), dses("Fix bug", 20, 25, .switched, day: 4)]
+check(insights(fixes, now: day0, calendar: utc).comebacks.first.map { $0.days == 2 && $0.minutes == 45 } == true, "comeback counts from the last finish")
+check(insights(fixes + [dses("Fix bug", 20, 20, .done, day: 1)], now: day0, calendar: utc).comebacks.isEmpty, "finishing clears a comeback")
+check(advice(ins).hasPrefix("Plan launch has come back on 3 days"), "advice: comeback first \(advice(ins))")
+check(weeklyText(ins).contains("this week".capitalized.isEmpty ? "" : "This week: 3h 35m focused"), "weekly text \(weeklyText(ins).split(separator: "\n").first ?? "")")
+check(insights([], now: day0, calendar: utc).finishRate == nil && advice(insights([], now: day0, calendar: utc)).hasPrefix("A quiet week"), "empty week")
+check(changeText(120, 100) == "20% more than last week" && changeText(50, 100) == "50% less than last week", "week change words")
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

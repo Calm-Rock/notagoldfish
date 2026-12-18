@@ -36,6 +36,34 @@ The goldfish keeps a small memory of your focus sessions in one file on your Mac
 
 All of it can be switched off under Memory in the menu.
 
+## Insights
+
+**Insights…** in the menu (or say "how did this week go?") opens one window worked out from the memory:
+
+1. **Focus by day:** 14 days of bars, this week against last.
+2. **Your best hours:** when sessions get finished and when they get stopped, by hour.
+3. **Estimates:** planned against real time for each task you have finished three times.
+4. **Where attention went:** drift by app or site this week, against last week.
+5. **Finish rate:** done, break first, switched and stopped.
+6. **Keeps coming back:** tasks worked on across days since they were last finished, with a Start button.
+7. **Switching:** new tasks started before the last one ended.
+8. **Parked thoughts:** how many later became tasks.
+9. **The week:** on Sunday evening the recap card covers the week, with one suggestion. **Copy summary** puts it on the clipboard.
+
+The numbers live in `Sources/Core/Insights.swift` and are covered by the tests.
+
+## MCP server
+
+The app ships with an MCP server at `Not A Goldfish.app/Contents/MacOS/goldfish-mcp` (stdio). It reads the memory on this Mac and sends commands through the app's `onetask://` links. Nothing goes over the network.
+
+```sh
+claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"
+```
+
+For other clients, use the same path as the `command` of a stdio server. Tools: `get_status`, `start_task`, `pause`, `resume`, `finish_task`, `cancel_task`, `take_break`, `add_time`, `remove_time`, `park_thought`, `list_parked`, `today_recap`, `weekly_insights`, `where_was_i`, `usual_time`, `history`, `open_insights`.
+
+The app writes the timer to `state.json` in its data folder so the server can read it. For testing, `ONETASK_SUITE` picks a test profile and `GOLDFISH_APP` sends commands to a given copy of the app.
+
 ## Siri
 
 `python3 scripts/shortcuts.py <folder>` writes ten signed shortcuts; open each and click Add Shortcut. Then say "Hey Siri," and:

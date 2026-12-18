@@ -97,8 +97,8 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
 .qbtn.dark:hover{background:#26342F}
 
 /* film */
-.film{padding-block:clamp(40px,7vw,120px)}
-.film-wide{width:min(100% - 2*var(--g),1680px);margin-inline:auto}
+.film{padding-block:clamp(24px,4vw,64px) clamp(40px,5vw,80px)}
+.film-wide{width:min(100% - 2*var(--g),1240px);margin-inline:auto}
 .frame{position:relative;aspect-ratio:16/9;background:var(--water);border-radius:clamp(12px,1.6vw,24px);overflow:hidden}
 .frame video{position:absolute;inset:0;width:100%;height:100%;display:block;background:var(--water)}
 .film-play{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:pointer;display:grid;place-items:center}
@@ -107,70 +107,101 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
 .disc svg{width:30%;height:30%;margin-left:6%}
 .film-play:hover .disc{transform:scale(1.05)}
 .film-play:focus-visible .disc{box-shadow:0 0 0 4px var(--ink),0 0 0 8px var(--paper)}
-.film-cap{margin-top:16px;color:var(--soft);font-size:.9375rem}
+.film-cap{margin-top:14px;color:var(--soft);font-size:.9375rem}
 
-/* statement */
-.statement{padding-block:clamp(88px,11vw,176px) clamp(24px,3vw,48px)}
-.statement h2{font-size:clamp(2.25rem,1rem + 4vw,5.25rem);max-width:18ch}
-.statement h2 span{color:var(--soft)}
-.statement p{margin-top:clamp(32px,4vw,56px);max-width:34ch;font-size:clamp(1.125rem,1rem + .5vw,1.4rem)}
-
-/* features */
-.features{padding-bottom:clamp(96px,12vw,200px)}
-.feat{margin-top:clamp(64px,9vw,136px);display:grid;gap:28px}
-.feat h3{font-size:clamp(1.75rem,1.2rem + 1.9vw,3rem);line-height:1.05}
-.feat p{margin-top:16px;color:var(--soft);max-width:38ch;font-size:clamp(1.0625rem,1rem + .25vw,1.25rem)}
-.shot{position:relative;overflow:hidden;aspect-ratio:3/2;border-radius:clamp(16px,2vw,28px);background:var(--shot,#E7ECE8)}
-.shot img{position:absolute;left:50%;top:50%;width:133%;max-width:none;height:auto;display:block;transform:translate(-50%,-50%)}
-.f-focus{background:var(--ink);color:var(--paper);border-radius:clamp(20px,2.6vw,36px);padding:clamp(36px,6vw,88px) clamp(24px,5vw,72px)}
-.f-focus p{color:#A9BAB3}
+/* sections */
+.sec{padding-block:clamp(56px,7vw,104px)}
+.sec h2{font-size:clamp(2.1rem,1rem + 3.4vw,4.5rem);max-width:17ch}
+.sec h2 span{color:var(--soft)}
+.sec h2 em{font-style:normal;color:var(--fish)}
+.sec-lede{margin-top:clamp(16px,2vw,24px);max-width:44ch;color:var(--soft);font-size:clamp(1.0625rem,1rem + .4vw,1.3rem)}
+.shot{position:relative;overflow:hidden;aspect-ratio:4/3;border-radius:clamp(16px,2vw,28px);background:var(--shot,#E7ECE8)}
+.shot img{position:absolute;left:50%;top:50%;width:var(--z,100%);max-width:none;height:auto;display:block;transform:translate(-50%,-50%)}
+.shot.dark{background:var(--ink)}
+.art{position:absolute;inset:0;display:grid;place-items:center;padding:6%}
 .art svg{display:block;width:100%;height:auto}
+
+/* tour: one picture, a list of short titles */
+.tour{margin-top:clamp(32px,4vw,64px);display:grid;gap:clamp(20px,3vw,32px)}
+.tabs{border-top:1px solid var(--mist)}
+.tab{position:relative;display:block;width:100%;padding:clamp(14px,1.5vw,20px) 0;border:0;border-bottom:1px solid var(--mist);background:none;text-align:left;cursor:pointer}
+.t-h{display:block;font-family:var(--head);font-weight:600;letter-spacing:-.025em;font-size:clamp(1.25rem,1rem + .7vw,1.7rem);line-height:1.12;color:var(--soft);transition:color .2s}
+.tab[aria-selected=true] .t-h,.tab:hover .t-h{color:var(--ink)}
+.t-p{display:block;margin-top:8px;max-width:42ch;color:var(--soft)}
+.js .tab:not([aria-selected=true]) .t-p{display:none}
+.bar{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:var(--fish)}
+.tab[aria-selected=true] .bar{animation:fill 7s linear forwards}
+.tour:hover .bar,.tour.away .bar,.is-hidden .bar{animation-play-state:paused}
+.tour.still .bar{display:none}
+@keyframes fill{to{width:100%}}
+.js .pane:not(.on){display:none}
+.pane+.pane{margin-top:16px}
+.js .pane+.pane{margin-top:0}
+.nudge{position:absolute;inset:0;display:grid;place-items:center;padding:24px}
+.nudge p{display:flex;align-items:center;gap:14px;max-width:92%;padding:16px 24px 16px 16px;border-radius:999px;background:#F7F9F6;box-shadow:0 10px 30px rgba(22,33,31,.12);font-weight:600;font-size:clamp(.95rem,.8rem + .5vw,1.15rem);line-height:1.3}
+.nudge i{flex:none;width:30px;height:30px;border-radius:50%;background:conic-gradient(#5DADEC,#B26BF0,#F25C8F,#F7A64A,#E9D84A,#5BD18B,#5DADEC);-webkit-mask:radial-gradient(circle,transparent 9px,#000 10px);mask:radial-gradient(circle,transparent 9px,#000 10px)}
+.private{margin-top:clamp(28px,3vw,44px);color:var(--soft);max-width:62ch;font-size:.975rem}
+.private strong{color:var(--ink);font-weight:600}
+
+/* insights */
+.ins{display:grid;gap:clamp(32px,5vw,72px);align-items:center}
+.ins-list{margin-top:clamp(24px,3vw,36px);list-style:none;padding:0;display:grid;gap:10px;counter-reset:n}
+.ins-list li{counter-increment:n;display:grid;grid-template-columns:2ch 1fr;gap:10px;line-height:1.35}
+.ins-list li::before{content:counter(n);font-family:var(--head);font-weight:600;color:var(--fish);font-variant-numeric:tabular-nums}
+.ins-list b{font-weight:600}
+.ins-list span{color:var(--soft)}
+.ins-pic{position:relative;padding-bottom:clamp(24px,4vw,56px)}
+.ins-win{display:block;width:100%;height:auto;border-radius:clamp(10px,1.2vw,16px);box-shadow:0 1px 0 rgba(22,33,31,.06),0 24px 60px rgba(22,33,31,.14)}
+.ins-card{position:absolute;left:clamp(-40px,-3vw,-12px);bottom:0;width:min(40%,270px);height:auto;filter:drop-shadow(0 18px 30px rgba(22,33,31,.18))}
+
+/* mcp */
+.mcp{background:var(--ink);color:var(--paper);border-radius:clamp(20px,2.6vw,36px);padding:clamp(32px,5.5vw,80px) clamp(22px,5vw,72px);display:grid;gap:clamp(32px,5vw,72px);align-items:center}
+.mcp>*{min-width:0}
+.mcp h2 span{color:#A9BAB3}
+.mcp .sec-lede{color:#A9BAB3}
+.cmd{margin-top:clamp(24px,3vw,36px);display:flex;align-items:stretch;gap:0;border-radius:12px;background:#22322E;overflow:hidden;max-width:100%}
+.cmd code{flex:1;min-width:0;padding:14px 16px;font:500 .875rem/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#DCE6E1;overflow-x:auto;white-space:nowrap}
+.cmd button{flex:none;min-width:72px;padding:0 16px;border:0;background:#31443F;color:var(--paper);font-weight:600;font-size:.875rem;cursor:pointer}
+.cmd button:hover{background:#3B524B}
+.tools{margin-top:18px;display:flex;flex-wrap:wrap;gap:6px}
+.tools li{list-style:none;padding:4px 10px;border-radius:999px;background:#22322E;color:#A9BAB3;font:500 .78rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
+.tools{padding:0}
+.chat{display:grid;gap:12px;font-size:.98rem;line-height:1.45}
+.msg{max-width:88%;padding:12px 16px;border-radius:18px}
+.msg.you{justify-self:end;background:var(--fish);color:#fff;border-bottom-right-radius:6px}
+.msg.ai{background:#22322E;color:#E6EEEA;border-bottom-left-radius:6px}
+.msg small{display:block;margin-top:8px;font:500 .72rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8FA39C}
+.chat-cap{color:#8FA39C;font-size:.85rem;justify-self:end}
+
 @media (min-width:900px){
   .hero-grid{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
   .ring-wrap{justify-content:flex-end}
   .ring{width:min(100%,76vh,760px);width:min(100%,76svh,760px)}
-  .feat{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(48px,7vw,112px);align-items:center}
-  .f-setup,.f-voice{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
-  .feat figure{order:0}
+  .tour{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(40px,6vw,96px);align-items:center}
+  .tour.flip{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
+  .tour.flip .stage{order:-1}
+  .ins{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}
+  .mcp{grid-template-columns:minmax(0,6fr) minmax(0,5fr)}
 }
-
-/* facts */
-/* memory */
-.memory{padding-block:clamp(40px,6vw,96px) clamp(96px,12vw,180px)}
-.memory h2{font-size:clamp(2.25rem,1rem + 4vw,5.25rem);max-width:14ch}
-.memory h2 span{color:var(--fish)}
-.mem-lede{margin-top:clamp(20px,2.4vw,32px);max-width:38ch;color:var(--soft);font-size:clamp(1.125rem,1rem + .5vw,1.4rem)}
-.mem-grid{margin-top:clamp(48px,7vw,112px);display:grid;gap:clamp(56px,7vw,104px) clamp(24px,4vw,64px)}
-.mem-item h3{margin-top:24px;font-size:clamp(1.5rem,1.1rem + 1.2vw,2.25rem);line-height:1.08}
-.mem-item p{margin-top:12px;color:var(--soft);max-width:38ch}
-.mem .shot{aspect-ratio:4/3}
-.mem .shot img{width:100%}
-.nudge{position:absolute;inset:0;display:grid;place-items:center;padding:24px}
-.nudge p{display:flex;align-items:center;gap:14px;max-width:92%;padding:16px 24px 16px 16px;border-radius:999px;background:#F7F9F6;box-shadow:0 10px 30px rgba(22,33,31,.12);font-weight:600;font-size:clamp(.95rem,.8rem + .5vw,1.15rem);line-height:1.3}
-.nudge i{flex:none;width:30px;height:30px;border-radius:50%;background:conic-gradient(#5DADEC,#B26BF0,#F25C8F,#F7A64A,#E9D84A,#5BD18B,#5DADEC);-webkit-mask:radial-gradient(circle,transparent 9px,#000 10px);mask:radial-gradient(circle,transparent 9px,#000 10px)}
-.mem-private{margin-top:clamp(48px,6vw,88px);padding-top:clamp(24px,3vw,40px);border-top:1px solid var(--mist);color:var(--soft);max-width:60ch}
-.mem-private strong{color:var(--ink);font-weight:600}
-@media (min-width:900px){
-  .mem-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .mem-grid .mem-item:nth-child(even){margin-top:clamp(64px,9vw,160px)}
-  .mem-wide{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(40px,6vw,96px);align-items:center;margin-top:0!important}
-  .mem-wide h3{margin-top:0}
+@media (max-width:899px){
+  .tour .stage{order:-1}
 }
-.facts{border-top:1px solid var(--mist);padding-block:clamp(28px,4vw,48px) clamp(96px,12vw,180px)}
-.facts ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:10px clamp(24px,4vw,64px);font-size:clamp(1.0625rem,1rem + .4vw,1.375rem)}
 
 /* foot */
-.foot{background:var(--ink);color:var(--paper);padding-bottom:clamp(48px,6vw,88px)}
+.foot{background:var(--ink);color:var(--paper);padding-bottom:clamp(40px,5vw,72px);margin-top:clamp(64px,8vw,128px)}
 .foot-fish{display:block;width:100%;height:120px}
-.foot .big{font-family:var(--head);font-weight:600;letter-spacing:-.03em;line-height:1.08;font-size:clamp(1.75rem,1rem + 2.6vw,3.5rem);max-width:22ch;text-wrap:balance}
+.foot .big{font-family:var(--head);font-weight:600;letter-spacing:-.03em;line-height:1.08;font-size:clamp(1.6rem,1rem + 2.2vw,3rem);max-width:24ch;text-wrap:balance}
 .foot .big + .big{margin-top:.35em;color:#A9B8B3}
-.foot .small{margin-top:clamp(40px,6vw,72px);font-size:.9375rem;color:#A9B8B3}
+.facts{margin-top:clamp(36px,5vw,64px);list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:8px clamp(20px,3vw,40px);color:#A9B8B3;font-size:.9375rem}
+.facts li:last-child{color:var(--paper)}
 
 @media (prefers-reduced-motion:reduce){
   .drift{animation:none}
+  .bar{display:none}
   *,*::before,*::after{transition:none!important}
 }
 </style>
+
 </head>
 <body>
 <svg class="water" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
@@ -260,116 +291,98 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
     </div>
   </section>
 
-  <section class="statement wrap" aria-labelledby="st-h">
-    <h2 id="st-h"><span>Technically, it’s a Pomodoro timer.</span><br>The timer isn’t the point.</h2>
-    <p>Minutes are easy to count; any clock can do it. The hard part is still doing the same thing when they run out. That is the part Not A Goldfish is for.</p>
-  </section>
-
-  <section class="features wrap" aria-labelledby="ft-h">
-    <h2 id="ft-h" class="sr-only">What it does</h2>
-
-    <article class="feat f-setup">
-      <figure class="shot"><img src="img/app-setup.png" width="1120" height="840" loading="lazy" decoding="async" alt="The task field asking “What’s the one thing?”, with minute choices 5, 15, 20, 25, 50 and 90."></figure>
-      <div class="feat-text">
-        <h3>Name one thing.</h3>
-        <p>Type the task and pick 5, 15, 20, 25, 50 or 90 minutes, or any number you like. One task at a time, on purpose.</p>
+  <section class="sec wrap" aria-labelledby="ft-h">
+    <h2 id="ft-h"><span>Technically, it’s a Pomodoro timer.</span> The timer isn’t the point.</h2>
+    <p class="sec-lede">Minutes are easy to count. The hard part is still doing the same thing when they run out. That is the part Not A Goldfish is for.</p>
+    <div class="tour" data-tour>
+      <div class="tabs" role="tablist" aria-label="What it does">
+        <button class="tab" role="tab" id="t-setup" aria-controls="p-setup" aria-selected="true"><span class="t-h">Name one thing.</span><span class="t-p">Type the task and pick 5 to 90 minutes, or any number. One task at a time, on purpose.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-dial" aria-controls="p-dial" aria-selected="false" tabindex="-1"><span class="t-h">It stays in sight.</span><span class="t-p">A tiny ring floats on your screen with the task and the time left. Both also show in the menu bar.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-focus" aria-controls="p-focus" aria-selected="false" tabindex="-1"><span class="t-h">Everything else stays out.</span><span class="t-p">Focus mode locks to the two apps you need. Chrome and Firefox get four tabs at most. Done, pause or a break unlocks everything.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-voice" aria-controls="p-voice" aria-selected="false" tabindex="-1"><span class="t-h">Say it.</span><span class="t-p">Hold the right Option key: “ten more minutes”, “I’m done”, “later, check the hosting bill”. Recognised on your Mac. Voice needs macOS 26.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-alarm" aria-controls="p-alarm" aria-selected="false" tabindex="-1"><span class="t-h">It won’t let you forget.</span><span class="t-p">At zero the ring opens up and rings, and keeps coming back until you answer.</span><i class="bar"></i></button>
       </div>
-    </article>
-
-    <article class="feat f-dial">
-      <div class="feat-text">
-        <h3>It stays in sight.</h3>
-        <p>A tiny ring floats on your screen with the task and the time left, so you never go looking for either. Both also show in the menu bar.</p>
+      <div class="stage">
+        <figure class="pane shot on" role="tabpanel" id="p-setup" aria-labelledby="t-setup" style="--z:128%"><img src="img/app-setup.png" width="1120" height="840" decoding="async" alt="The task field asking “What’s the one thing?”, with minute choices 5, 15, 20, 25, 50 and 90."></figure>
+        <figure class="pane shot" role="tabpanel" id="p-dial" aria-labelledby="t-dial" style="--z:128%"><img src="img/app-dial.png" width="1120" height="840" loading="lazy" decoding="async" alt="The floating ring showing the task “Write the report” with 24:58 left."></figure>
+        <figure class="pane shot dark" role="tabpanel" id="p-focus" aria-labelledby="t-focus">
+          <div class="art"><svg id="focus-art" data-anim="focus" viewBox="0 0 720 360" role="img" aria-label="The goldfish calm inside a ring, with grey windows kept outside it.">
+            <g fill="#22322E"><rect x="56" y="52" width="150" height="100" rx="10"/><rect x="92" y="212" width="120" height="96" rx="10"/><rect x="506" y="40" width="140" height="92" rx="10"/><rect x="492" y="200" width="170" height="112" rx="10"/></g>
+            <g stroke="#31443F" stroke-width="2"><path d="M56 72H206M92 232H212M506 60H646M492 220H662"/></g>
+            <g fill="#31443F"><rect x="72" y="88" width="90" height="7" rx="3.5"/><rect x="72" y="104" width="64" height="7" rx="3.5"/><rect x="108" y="248" width="70" height="7" rx="3.5"/><rect x="108" y="264" width="50" height="7" rx="3.5"/><rect x="522" y="76" width="84" height="7" rx="3.5"/><rect x="522" y="92" width="56" height="7" rx="3.5"/><rect x="508" y="236" width="110" height="7" rx="3.5"/><rect x="508" y="252" width="76" height="7" rx="3.5"/></g>
+            <circle cx="360" cy="180" r="112" fill="#16211F" stroke="#F3F5F0" stroke-width="13"/>
+            <g id="focus-fish"></g>
+          </svg></div>
+        </figure>
+        <figure class="pane shot" role="tabpanel" id="p-voice" aria-labelledby="t-voice" style="--z:128%"><img src="img/app-voice.png" width="1120" height="840" loading="lazy" decoding="async" alt="The voice panel showing “Give me 10 more minutes.”"></figure>
+        <figure class="pane shot" role="tabpanel" id="p-alarm" aria-labelledby="t-alarm" style="--z:128%"><img src="img/app-alarm.png" width="1120" height="840" loading="lazy" decoding="async" alt="The ring at zero, opened up in warm colours, showing “Write the report” and +0:02."></figure>
       </div>
-      <figure class="shot"><img src="img/app-dial.png" width="1120" height="840" loading="lazy" decoding="async" alt="The floating ring showing the task “Write the report” with 24:58 left."></figure>
-    </article>
-
-    <article class="feat f-focus">
-      <div class="feat-text">
-        <h3>Everything else stays out.</h3>
-        <p>Focus mode gives you 30 seconds to open what you need. Then it locks to the last two apps you used, and opening anything else leads straight back. Chrome and Firefox get four tabs at most. Done, pause or a break unlocks everything.</p>
-      </div>
-      <figure class="art">
-        <svg id="focus-art" data-anim="focus" viewBox="0 0 720 360" role="img" aria-label="The goldfish calm inside a ring, with grey windows kept outside it.">
-          <g fill="#22322E">
-            <rect x="56" y="52" width="150" height="100" rx="10"/>
-            <rect x="92" y="212" width="120" height="96" rx="10"/>
-            <rect x="506" y="40" width="140" height="92" rx="10"/>
-            <rect x="492" y="200" width="170" height="112" rx="10"/>
-          </g>
-          <g stroke="#31443F" stroke-width="2">
-            <path d="M56 72H206M92 232H212M506 60H646M492 220H662"/>
-          </g>
-          <g fill="#31443F">
-            <rect x="72" y="88" width="90" height="7" rx="3.5"/><rect x="72" y="104" width="64" height="7" rx="3.5"/>
-            <rect x="108" y="248" width="70" height="7" rx="3.5"/><rect x="108" y="264" width="50" height="7" rx="3.5"/>
-            <rect x="522" y="76" width="84" height="7" rx="3.5"/><rect x="522" y="92" width="56" height="7" rx="3.5"/>
-            <rect x="508" y="236" width="110" height="7" rx="3.5"/><rect x="508" y="252" width="76" height="7" rx="3.5"/>
-          </g>
-          <circle cx="360" cy="180" r="112" fill="#16211F" stroke="#F3F5F0" stroke-width="13"/>
-          <g id="focus-fish"></g>
-        </svg>
-      </figure>
-    </article>
-
-      <article class="feat f-voice">
-        <figure class="shot"><img src="img/app-voice.png" width="1120" height="840" loading="lazy" decoding="async" alt="The voice panel showing “Give me 10 more minutes.”"></figure>
-        <div class="feat-text">
-          <h3>Say it.</h3>
-          <p>Hold the right Option key and say “ten more minutes”, “I'm done” or “take a break”. “Later, check the hosting bill” parks a stray thought in a list. Speech is recognised on your Mac. Voice needs macOS 26.</p>
-        </div>
-      </article>
-      <article class="feat f-alarm">
-        <div class="feat-text">
-          <h3>It will not let you forget.</h3>
-          <p>At zero the ring opens up and rings. It keeps coming back until you answer.</p>
-        </div>
-        <figure class="shot"><img src="img/app-alarm.png" width="1120" height="840" loading="lazy" decoding="async" alt="The ring at zero, opened up in warm colours, showing “Write the report” and +0:02."></figure>
-      </article>
-  </section>
-
-  <section class="memory mem wrap" aria-labelledby="mem-h">
-    <h2 id="mem-h">A goldfish that <span>remembers.</span></h2>
-    <p class="mem-lede">It keeps a small memory of how you work, and uses it to bring you back to the one thing.</p>
-    <div class="mem-grid">
-      <article class="mem-item">
-        <figure class="shot"><img src="img/mem-resume.png" width="1120" height="840" loading="lazy" decoding="async" alt="A note from the ring: “Where you left it. Last: Pages: Q3 report, page 4”."></figure>
-        <h3>Where was I?</h3>
-        <p>Pick a task back up and it reopens the tabs and files you had open, then tells you the last thing you were looking at. Or just ask: “where was I?”</p>
-      </article>
-      <article class="mem-item">
-        <figure class="shot"><img src="img/mem-later.png" width="1120" height="840" loading="lazy" decoding="async" alt="A card titled “2 things you parked”, with Pay the hosting bill and Call the bank, each with a Start button."></figure>
-        <h3>Parked, not lost.</h3>
-        <p>Say “later, pay the hosting bill” in the middle of a task. It stays out of the way until your break, then hands it back, ready to start.</p>
-      </article>
-      <article class="mem-item">
-        <figure class="shot"><img src="img/mem-estimate.png" width="1120" height="840" loading="lazy" decoding="async" alt="The task box with “Write report” typed and the line “Usually takes you 41 min”, with a button “Use 41”."></figure>
-        <h3>Honest estimates.</h3>
-        <p>It learns how long your tasks really take. Plan 25 minutes for something that always takes you 40, and it says so before you start.</p>
-      </article>
-      <article class="mem-item">
-        <figure class="shot"><div class="nudge"><p><i></i>Still on Write the report? 6 min on YouTube.</p></div></figure>
-        <h3>A nudge when you drift.</h3>
-        <p>Five minutes in an app the task never used, or three on YouTube, and the ring quietly asks if you’re still on it. Nothing is blocked.</p>
-      </article>
-      <article class="mem-item mem-wide">
-        <figure class="shot"><img src="img/mem-recap.png" width="1120" height="840" loading="lazy" decoding="async" alt="An evening card: Today, 2h 30m focused. Done: Inbox, Write the report, Fix the login bug. Not finished: Plan the launch, with a First tomorrow button. Parked: Pay the hosting bill. Drifted most to YouTube, 6 min."></figure>
-        <div>
-          <h3>The day, in one card.</h3>
-          <p>In the evening: what you finished, what’s still open, what you parked and where your attention went. Pick one thing to start with tomorrow, and it’s waiting for you in the morning.</p>
-        </div>
-      </article>
     </div>
-    <p class="mem-private"><strong>The memory never leaves your Mac.</strong> It’s one small file in your Library. No account, no cloud, no AI service. It reads only what macOS already lets it, and asks for nothing new.</p>
   </section>
 
-  <section class="facts wrap" aria-label="Requirements">
-    <ul>
-      <li>macOS 14 or later.</li>
-      <li>Voice needs macOS 26.</li>
-      <li>No account.</li>
-      <li>Nothing leaves your Mac.</li>
-    </ul>
+  <section class="sec wrap" aria-labelledby="mem-h" style="padding-top:0">
+    <h2 id="mem-h">A goldfish that <em>remembers.</em></h2>
+    <p class="sec-lede">It keeps a small memory of how you work, and uses it to bring you back to the one thing.</p>
+    <div class="tour flip" data-tour>
+      <div class="tabs" role="tablist" aria-label="What it remembers">
+        <button class="tab" role="tab" id="t-resume" aria-controls="p-resume" aria-selected="true"><span class="t-h">Where was I?</span><span class="t-p">Pick a task back up and it reopens the tabs and files you had open, and tells you the last thing you were looking at.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-later" aria-controls="p-later" aria-selected="false" tabindex="-1"><span class="t-h">Parked, not lost.</span><span class="t-p">Say “later, pay the hosting bill” mid-task. It waits until your break, then hands it back, ready to start.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-estimate" aria-controls="p-estimate" aria-selected="false" tabindex="-1"><span class="t-h">Honest estimates.</span><span class="t-p">Plan 25 minutes for something that always takes you 40, and it says so before you start.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-drift" aria-controls="p-drift" aria-selected="false" tabindex="-1"><span class="t-h">A nudge when you drift.</span><span class="t-p">Five minutes in an app the task never used, or three on YouTube, and the ring quietly asks. Nothing is blocked.</span><i class="bar"></i></button>
+        <button class="tab" role="tab" id="t-recap" aria-controls="p-recap" aria-selected="false" tabindex="-1"><span class="t-h">The day, in one card.</span><span class="t-p">Each evening: what you finished, what’s open, what you parked. Pick one thing for tomorrow and it’s waiting in the morning.</span><i class="bar"></i></button>
+      </div>
+      <div class="stage">
+        <figure class="pane shot on" role="tabpanel" id="p-resume" aria-labelledby="t-resume"><img src="img/mem-resume.png" width="1120" height="840" loading="lazy" decoding="async" alt="A note from the ring: “Where you left it. Last: Pages: Q3 report, page 4”."></figure>
+        <figure class="pane shot" role="tabpanel" id="p-later" aria-labelledby="t-later"><img src="img/mem-later.png" width="1120" height="840" loading="lazy" decoding="async" alt="A card titled “2 things you parked”, with Pay the hosting bill and Call the bank, each with a Start button."></figure>
+        <figure class="pane shot" role="tabpanel" id="p-estimate" aria-labelledby="t-estimate"><img src="img/mem-estimate.png" width="1120" height="840" loading="lazy" decoding="async" alt="The task box with “Write report” typed and the line “Usually takes you 41 min”, with a button “Use 41”."></figure>
+        <figure class="pane shot" role="tabpanel" id="p-drift" aria-labelledby="t-drift"><div class="nudge"><p><i></i>Still on Write the report? 6 min on YouTube.</p></div></figure>
+        <figure class="pane shot" role="tabpanel" id="p-recap" aria-labelledby="t-recap"><img src="img/mem-recap.png" width="1120" height="840" loading="lazy" decoding="async" alt="An evening card: Today, 2h 30m focused. Done: Inbox, Write the report, Fix the login bug. Not finished: Plan the launch, with a First tomorrow button."></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec wrap" aria-labelledby="ins-h" style="padding-top:0">
+    <div class="ins">
+      <div>
+        <h2 id="ins-h">Your week, <em>in plain numbers.</em></h2>
+        <p class="sec-lede">Insights works it all out from that memory. No charts to study: each number comes with one thing to try.</p>
+        <ol class="ins-list">
+          <li><p><b>Focus by day.</b> <span>This week against last.</span></p></li>
+          <li><p><b>Your best hours.</b> <span>When you finish, and when you don’t.</span></p></li>
+          <li><p><b>Estimates.</b> <span>Which tasks run over, and by how much.</span></p></li>
+          <li><p><b>Where attention went.</b> <span>The apps and sites that pull you away.</span></p></li>
+          <li><p><b>Finish rate.</b> <span>Done, against stopped or switched.</span></p></li>
+          <li><p><b>Keeps coming back.</b> <span>Tasks that drag across days.</span></p></li>
+          <li><p><b>Switching.</b> <span>How often you jump to something new.</span></p></li>
+          <li><p><b>Parked thoughts.</b> <span>How many turned into tasks.</span></p></li>
+          <li><p><b>Sunday’s card.</b> <span>The week in short, with one suggestion.</span></p></li>
+        </ol>
+      </div>
+      <figure class="ins-pic">
+        <img class="ins-win" src="img/ins-window.png" width="1200" height="1155" loading="lazy" decoding="async" alt="The Insights window: 10h 9m focused this week, 38% more than last week. Bars for focus by day, a best hours strip, estimates such as Write the Q3 report 37% over, and drift to Instagram, Slack and YouTube.">
+        <img class="ins-card" src="img/ins-week.png" width="728" height="652" loading="lazy" decoding="async" alt="The Sunday card: Your week, 10h 9m focused, with the suggestion to give Plan the launch one long block first thing tomorrow.">
+      </figure>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="mcp-h">
+    <div class="mcp">
+      <div>
+        <h2 id="mcp-h" class="mcp-h" style="font-size:clamp(2.1rem,1rem + 3.4vw,4.5rem);max-width:14ch">Ask your assistant. <span>It knows the goldfish.</span></h2>
+        <p class="sec-lede">The app comes with an MCP server, so Claude or any MCP client can start a task, check the time left, park a thought or tell you how your week went. It runs on your Mac and talks only to the app.</p>
+        <div class="cmd"><code id="mcp-cmd">claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"</code><button type="button" id="copy">Copy</button></div>
+        <ul class="tools" aria-label="Tools">
+          <li>get_status</li><li>start_task</li><li>pause</li><li>add_time</li><li>finish_task</li><li>park_thought</li><li>where_was_i</li><li>usual_time</li><li>today_recap</li><li>weekly_insights</li><li>history</li>
+        </ul>
+      </div>
+      <div class="chat" aria-label="An example conversation">
+        <p class="msg you">How did my week go?</p>
+        <p class="msg ai">10h 9m focused, 38% more than last week. You finish most between 10 AM and 12 PM. Plan the launch has come back on 6 days: give it one long block tomorrow morning.<small>weekly_insights</small></p>
+        <p class="msg you">Start it for 50 minutes. And remind me to email Sam.</p>
+        <p class="msg ai">Started Plan the launch, 50 min. Your Notion tab is back. Parked “Email Sam” for your break.<small>start_task · park_thought</small></p>
+        <p class="chat-cap">An example conversation.</p>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -378,7 +391,9 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
   <div class="wrap">
     <p class="big">In fairness, real goldfish can remember things for months.</p>
     <p class="big">They’ve just never had browser tabs.</p>
-    <p class="small">Not A Goldfish · Open source, coming soon</p>
+    <ul class="facts" aria-label="Requirements">
+      <li>macOS 14 or later</li><li>Voice needs macOS 26</li><li>No account</li><li>Nothing leaves your Mac</li><li>Not A Goldfish · Open source, coming soon</li>
+    </ul>
   </div>
 </footer>
 
@@ -632,6 +647,46 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
     playFilm()
     $('film').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
     focus(video)
+  })
+
+  /* ---------- tours: one picture at a time, the next one every 7 seconds until you pick ---------- */
+  document.querySelectorAll('[data-tour]').forEach(tour => {
+    const tabs = Array.prototype.slice.call(tour.querySelectorAll('[role=tab]'))
+    let user = false
+    function pick(i, byUser) {
+      tabs.forEach((t, k) => {
+        const on = k === i
+        t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1
+        const pane = $(t.getAttribute('aria-controls')); if (pane) pane.classList.toggle('on', on)
+        const bar = t.querySelector('.bar')
+        if (on && bar) { bar.style.animation = 'none'; void bar.offsetWidth; bar.style.animation = '' }
+      })
+      if (byUser && !user) { user = true; tour.classList.add('still') }
+    }
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => pick(i, true))
+      t.addEventListener('keydown', e => {
+        const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+        const k = d ? (i + d + tabs.length) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1
+        if (k < 0) return
+        e.preventDefault(); pick(k, true); tabs[k].focus()
+      })
+      const bar = t.querySelector('.bar')
+      if (bar) bar.addEventListener('animationend', () => { if (!user && !reduced) pick((i + 1) % tabs.length) })
+    })
+    if (reduced) tour.classList.add('still')
+    if ('IntersectionObserver' in window) {
+      tour.classList.add('away')
+      new IntersectionObserver(es => es.forEach(e => tour.classList.toggle('away', !e.isIntersecting)), { threshold: 0.35 }).observe(tour)
+    }
+  })
+
+  /* ---------- copy the MCP command ---------- */
+  const copyBtn = $('copy'), cmd = $('mcp-cmd')
+  if (copyBtn && cmd) copyBtn.addEventListener('click', () => {
+    const ok = () => { copyBtn.textContent = 'Copied'; setTimeout(() => { copyBtn.textContent = 'Copy' }, 1600) }
+    const select = () => { const r = document.createRange(); r.selectNodeContents(cmd); const s = getSelection(); s.removeAllRanges(); s.addRange(r) }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd.textContent).then(ok, select); else select()
   })
 
   /* ---------- go ---------- */

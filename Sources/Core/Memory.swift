@@ -143,7 +143,7 @@ func recap(_ sessions: [Session], day: Date, calendar: Calendar = .current) -> R
     return r
 }
 
-func hoursText(_ m: Int) -> String { m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m) min" }
+func hoursText(_ m: Int) -> String { m >= 60 ? (m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m") : "\(m) min" }
 
 func recapText(_ r: Recap, day: String) -> String {
     var out = ["\(day): \(hoursText(r.focused)) focused"]

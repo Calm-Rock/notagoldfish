@@ -11,6 +11,7 @@ final class Companion {
     private let say: (String, String) -> Void          // message, symbol
     var showLater: (([String], String) -> Void)?       // notes, task they were parked during
     var showRecap: ((Recap) -> Void)?
+    var showWeekly: ((Insights) -> Void)?
     var locked: () -> Bool = { false }                  // focus mode decides which apps are allowed
 
     private var current: Int?                            // index of the open session
@@ -210,11 +211,25 @@ final class Companion {
         return recap(all, day: Date())
     }
 
+    func insightsNow() -> Insights {
+        var all = sessions
+        if let i = current { all[i].spent = Int((model.core.elapsed(now: Date()) / 60).rounded()) }
+        return insights(all, now: Date())
+    }
+
     private func recapIfTime() {
         guard let hour = recapHour, Calendar.current.component(.hour, from: Date()) >= hour,
               model.core.phase == .idle || model.isRest, !model.setup else { return }
         let day = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none)
         guard model.defaults.string(forKey: "recapShown") != day else { return }
+        // Sunday evening: the week instead of the day.
+        if Calendar.current.component(.weekday, from: Date()) == 1 {
+            let w = insightsNow()
+            guard w.thisWeek >= 10 else { return }
+            model.defaults.set(day, forKey: "recapShown")
+            showWeekly?(w)
+            return
+        }
         let r = todayRecap()
         guard r.focused >= 10 else { return }
         model.defaults.set(day, forKey: "recapShown")
