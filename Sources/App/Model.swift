@@ -22,6 +22,12 @@ final class Model: ObservableObject {
     @Published var ask: Ask? { didSet { if (ask == nil) != (oldValue == nil) { onLayout?() } } }      // a question in the bubble
     @Published var talkLive = false
     @Published var talkIcon = "mic.fill"
+    /// What clicking the bubble does while it shows this text (an agent's bubble brings its terminal forward).
+    var talkTap: (text: String, run: () -> Void)?
+    /// Agents not part of the focus block that wait on you: the small dot on the ring.
+    @Published var agentDot = 0
+    /// "api, web waiting", under the time on the dial.
+    @Published var agentLine: String?
     var onChange: (() -> Void)?
     @Published var hover = false { didSet { if hover != oldValue { syncDial() } } }
     @Published var pinned = false { didSet { if pinned != oldValue { syncDial() } } }   // opened from the menu bar
@@ -277,12 +283,12 @@ final class Model: ObservableObject {
         }
     }
 
-    /// The Later list, Start Again and the history log, all gone. The timer itself is left alone.
+    /// The Later list, Start Again, the history log and the agents' log and questions, all gone. The timer itself is left alone.
     func clearKept() {
         defaults.removeObject(forKey: "recents")
         draft = ""
         if core.phase == .idle { lastTask = "" }
-        for name in ["later.txt", "history.csv", "heard.txt"] { try? FileManager.default.removeItem(at: Self.dataDir.appendingPathComponent(name)) }
+        for name in ["later.txt", "history.csv", "heard.txt", "agents.jsonl", "questions.jsonl"] { try? FileManager.default.removeItem(at: Self.dataDir.appendingPathComponent(name)) }
         removeQuarantined(of: Self.laterURL)
     }
 

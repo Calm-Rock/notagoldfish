@@ -36,11 +36,37 @@ func sharing() -> Bool { loadStateFile()?.shareDetails ?? false }
 let laterURL = dataDir.appendingPathComponent("later.txt")
 func later() -> [String] { readLater(laterURL) }
 
+// Coding agents: Claude Code's hooks write agents.jsonl, ask_human writes questions.jsonl.
+let agentsURL = dataDir.appendingPathComponent("agents.jsonl")
+let questionsURL = dataDir.appendingPathComponent("questions.jsonl")
+func agentLines() -> [AgentLine] { decodeLines(readText(agentsURL), as: AgentLine.self) }
+func allQuestions() -> [Question] { foldQuestions(decodeLines(readText(questionsURL), as: QuestionLine.self)) }
+/// The agent this server works for: Claude Code starts it in the project's folder.
+let here = FileManager.default.currentDirectoryPath
+
 func appRunning() -> Bool {
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); p.arguments = ["-x", "OneTask"]
-    p.standardOutput = FileHandle.nullDevice
+    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
     try? p.run(); p.waitUntilExit()
     return p.terminationStatus == 0
+}
+
+/// When the break comes, as plain words.
+func breakDue(_ c: TimerCore, now: Date) -> String {
+    switch c.phase {
+    case .paused: return "The timer is paused with \(clock(c.remaining(now: now))) left."
+    case .running:
+        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        return "The break is due at \(f.string(from: c.endDate ?? now)) (in \(Int((c.remaining(now: now) / 60).rounded(.up))) min)."
+    default: return ""
+    }
+}
+
+/// Whether the agent in this folder is part of the focus block on now.
+func hereWithYou(_ st: StateFile, now: Date) -> Bool {
+    let mine = agentStates(agentLines(), now: now).filter { $0.folder == here }
+    return agentWithYou(folder: here, name: folderName(here), lastPrompt: mine.compactMap(\.lastPrompt).max(),
+                        task: st.timer.task, blockStart: st.blockStart, marked: st.withYou)
 }
 
 func statusText() -> String {
@@ -156,13 +182,15 @@ let tools: [Tool] = [
 
     Tool(name: "today_recap", description: "Today in short: time focused, what got done, what is unfinished, what was parked and where attention drifted.",
          properties: [:], required: [], readOnly: true) { _ in
-        let r = recap(loadSessions(), day: Date())
-        return (r.isEmpty ? "Nothing focused on yet today." : recapText(r, day: "Today"), false)
+        var r = recap(loadSessions(), day: Date())
+        r.agents = agentsDayText(agentLines(), now: Date())
+        return (r.isEmpty ? (["Nothing focused on yet today."] + [r.agents].compactMap { $0 }).joined(separator: "\n") : recapText(r, day: "Today"), false)
     },
 
     Tool(name: "weekly_insights", description: "The last 7 days against the 7 before: focus by day, best hours, estimate accuracy, drift, finish rate, tasks that keep coming back, switching, parked thoughts, and one suggestion.",
          properties: [:], required: [], readOnly: true) { _ in
-        let i = insights(loadSessions(), now: Date())
+        var i = insights(loadSessions(), now: Date())
+        i.agents = agentsWeekText(agentLines(), now: Date())
         let f = DateFormatter(); f.dateFormat = "EEE"
         var out = [weeklyText(i), "", "Focus by day (last 7): " + i.days.suffix(7).map { "\(f.string(from: $0.day)) \(hoursText($0.minutes))" }.joined(separator: ", ")]
         if !i.estimates.isEmpty { out.append("Estimates:\n" + i.estimates.prefix(6).map { "- " + estimateText($0) }.joined(separator: "\n")) }
@@ -213,7 +241,88 @@ let tools: [Tool] = [
         let r = deliver("insights", watch: nil)
         return r.problem.map { ($0, true) } ?? ("Opened Insights.", false)
     },
+
+    Tool(name: "ask_human", description: "Ask the user a yes or no question without breaking their focus. They can Approve or Dismiss it. Outside a focus block it is shown at once. During one it waits for their break, unless urgency is \"now\" and this agent is part of what they are focusing on (they typed to it during the block or just before, its folder is named like the task, or they marked it). Returns which happened and when the break is due. Call check_replies later for the answer; do not wait in a loop.",
+         properties: ["question": ["type": "string", "description": "One short question, e.g. \"Deploy the fix to staging?\""],
+                      "urgency": ["type": "string", "enum": ["now", "at_break"], "description": "at_break (the default), or now when you are blocked on it"]],
+         required: ["question"], readOnly: false) { a in
+        guard let q = str(a, "question").map({ String($0.replacingOccurrences(of: "\n", with: " ").prefix(300)) }) else { return ("A question is needed.", true) }
+        let urgency = str(a, "urgency") == "now" ? "now" : "at_break", now = Date()
+        let st = loadStateFile() ?? StateFile(), focusing = focusBlockOn(st.timer)
+        let shown = asksNow(urgency: urgency, focusing: focusing, withYou: focusing && hereWithYou(st, now: now))
+        let id = String(UUID().uuidString.prefix(8)).lowercased()
+        guard let line = encodeLine(QuestionLine(time: now, id: id, folder: here, name: folderName(here), question: q, urgency: urgency)) else { return ("Could not save the question.", true) }
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        appendLine(line, to: questionsURL)
+        // The app reads the file itself; the link only tells it to look now. Nothing to wait for.
+        let r = deliver("agent", watch: nil)
+        var out = shown ? "Shown to the user now." : "The user is focusing on \(st.timer.task), so this waits for their break. \(breakDue(st.timer, now: now))"
+        out += "\nQuestion \(id) saved. Call check_replies later to see if it was approved or dismissed."
+        if let p = r.problem { out += "\n" + p }
+        return (out, false)
+    },
+
+    Tool(name: "check_replies", description: "The questions this agent (this project folder) asked with ask_human, newest first, each approved, dismissed or waiting.",
+         properties: [:], required: [], readOnly: true) { _ in
+        let mine = allQuestions().filter { $0.folder == here }.suffix(20).reversed()
+        guard !mine.isEmpty else { return ("No questions from \(folderName(here)) yet.", false) }
+        return (mine.map { "\($0.status.rawValue): \($0.text) (asked \(dayName($0.asked)), \($0.id))" }.joined(separator: "\n"), false)
+    },
+
+    Tool(name: "agents_status", description: "What each coding agent on this Mac is doing (working, waiting on the user, finished its turn), for how long, what it last waited for, and which are part of the user's focus block, from Claude Code's hooks. Also questions still waiting for the user.",
+         properties: [:], required: [], readOnly: true) { _ in
+        let now = Date(), st = loadStateFile() ?? StateFile(), focusing = focusBlockOn(st.timer)
+        let list = agentStates(agentLines(), now: now).filter { $0.state != .ended }
+        var out = [focusing ? "The user is focusing on \(st.timer.task). \(breakDue(st.timer, now: now))" : "The user is not in a focus block."]
+        if list.isEmpty {
+            out.append(FileManager.default.fileExists(atPath: agentsURL.path) ? "No agents active in the last 2 hours."
+                       : "No agent events yet. Set up the hooks: run goldfish-mcp hooks-snippet and add its output to ~/.claude/settings.json.")
+        }
+        for a in list {
+            let mine = focusing && agentWithYou(folder: a.folder, name: a.name, lastPrompt: a.lastPrompt, task: st.timer.task, blockStart: st.blockStart, marked: st.withYou)
+            out.append("- " + agentStatusText(a, now: now, withYou: mine).replacingOccurrences(of: ": waiting on you", with: ": waiting on the user"))
+        }
+        let open = allQuestions().filter { $0.status == .waiting }
+        if !open.isEmpty { out.append("Questions waiting for the user:\n" + open.suffix(10).map { "- \($0.name): \($0.text)" }.joined(separator: "\n")) }
+        return (out.joined(separator: "\n"), false)
+    },
 ]
+
+// MARK: Claude Code hooks
+
+/// `goldfish-mcp hook`: one line in agents.jsonl for the event on stdin, then a poke so the app looks at once.
+/// Quick and quiet: never prints, never fails the agent (always exit 0), no network.
+func runHook() -> Never {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 3) { exit(0) }      // stdin never closed: give up quietly
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    if let line = hookLine(input, now: Date(), app: terminalApp(ProcessInfo.processInfo.environment)), let d = encodeLine(line) {
+        try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        appendLine(d, to: agentsURL)
+        poke()
+    }
+    exit(0)
+}
+
+/// Tells a running app to read the files again, with this install's token. Does not wait for it, and does not open
+/// a closed app: it reads the files when it starts. Nothing is passed to the link's output, so the agent never waits on it.
+func poke() {
+    guard let t = readToken(in: dataDir), appRunning() else { return }
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    p.arguments = ["-g"] + (ProcessInfo.processInfo.environment["GOLDFISH_APP"].map { ["-a", $0] } ?? []) + ["onetask://agent?t=\(t)"]
+    p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    try? p.run()
+}
+
+/// This binary's absolute path, for the hook command.
+func executablePath() -> String {
+    let a = CommandLine.arguments[0], fm = FileManager.default
+    var path = a
+    if !a.contains("/") {       // found on PATH
+        path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map { "\($0)/\(a)" }.first { fm.isExecutableFile(atPath: $0) } ?? a
+    }
+    let base = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true)
+    return URL(fileURLWithPath: path, relativeTo: base).absoluteURL.standardizedFileURL.resolvingSymlinksInPath().path
+}
 
 // MARK: JSON-RPC over stdio
 
@@ -236,7 +345,7 @@ func handle(_ msg: [String: Any]) {
         reply(id, ["protocolVersion": ["2025-06-18", "2025-03-26", "2024-11-05"].contains(asked) ? asked : "2025-06-18",
                    "capabilities": ["tools": ["listChanged": false]],
                    "serverInfo": ["name": "not-a-goldfish", "title": "Not A Goldfish", "version": version],
-                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. Tabs, page titles and file paths are shared only if the user allowed it in the app's Settings."])
+                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. Tabs, page titles and file paths are shared only if the user allowed it in the app's Settings. Coding agents: to ask the user something during their focus, use ask_human (it waits for their break unless it is urgent and you are part of what they are focusing on), then check_replies later; agents_status says what every agent is doing."])
     case "ping": reply(id, [:])
     case "tools/list":
         reply(id, ["tools": tools.map { t in
@@ -252,6 +361,16 @@ func handle(_ msg: [String: Any]) {
     case "prompts/list": reply(id, ["prompts": []])
     default: fail(id, -32601, "Method not found: \(method)")
     }
+}
+
+// With no subcommand this is the stdio MCP server.
+switch CommandLine.arguments.dropFirst().first {
+case "hook"?: runHook()
+case "hooks-snippet"?:
+    print(hooksJSON(command: shellQuoted(executablePath()) + " hook"))
+    FileHandle.standardError.write(Data("Add this to ~/.claude/settings.json (merge it into \"hooks\" if you already have some).\n".utf8))
+    exit(0)
+default: break
 }
 
 setvbuf(stdout, nil, _IONBF, 0)

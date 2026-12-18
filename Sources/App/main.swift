@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var companion: Companion!
     private var card: CardPanel?
     private var laterBefore = 0, sayTurn = 0, askTurn = 0
+    private var desk: AgentDesk!
+    private var focusTaskOn = false, endTurn = 0, pendingBreak: Int?     // a focus task was on; the break card still to show
     private let testSuite = ProcessInfo.processInfo.environment["ONETASK_SUITE"]
     /// This install's secret. A onetask:// link that carries it (t=...) is trusted; any other could come from a web page.
     private lazy var token = ensureToken(in: Model.dataDir)
@@ -71,9 +73,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.say(message, icon: icon)
         }
         companion.locked = { [weak self] in self?.focus.locked ?? false }
-        companion.showLater = { [weak self] notes, task in self?.showLater(notes, task: task) }
+        // Parked thoughts come back at the break, in one card with what the agents did meanwhile.
+        companion.showLater = { [weak self] notes, task in self?.pendingBreak = nil; self?.showBreak(notes: notes, task: task) }
         companion.showRecap = { [weak self] r in self?.showRecap(r) }
         companion.showWeekly = { [weak self] w in self?.showWeekly(w) }
+        desk = AgentDesk(model: model)
+        if let d = try? Data(contentsOf: Model.dataDir.appendingPathComponent("state.json")), let s = decodeState(d) { desk.restore(s, current: model.core) }
+        desk.bubble = { [weak self] text, agent in self?.agentBubble(text, app: agent.app) }
+        desk.ask = { [weak self] q in self?.askHuman(q) }
+        desk.marksChanged = { [weak self] in self?.writeState() }
+        focus.agentApps = { [weak self] in Set(self?.desk.agents.compactMap(\.app) ?? []) }
+        focusTaskOn = model.core.kind == .focus && model.core.phase != .idle
+        desk.focus(focusBlockOn(model.core), task: model.core.task)
+        desk.start()
         for n in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.offerTomorrow() }
@@ -125,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if args.contains("--setup") { panel.open() }
         if args.contains("--recap") { showRecap(companion.todayRecap()) }
         if args.contains("--later") { showLater(model.later, task: model.core.task) }
+        if args.contains("--agents") { showBreak(notes: model.later, task: model.core.task) }
         if args.contains("--weekly") { showWeekly(companion.insightsNow()) }
         if args.contains("--insights") { showInsights() }
         if args.contains("--settings") { showSettings() }
@@ -157,7 +170,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }, close: { [weak self] in self?.card?.close() }))
     }
 
+    /// At the break or when the task ends: what agents did while you focused, their questions, and the parked thoughts.
+    /// Without agent news it is the plain parked thoughts card. Never during focus.
+    private func showBreak(notes: [String], task: String) {
+        guard !focusBlockOn(model.core) else { return }
+        let s = desk.summary()
+        desk.since = nil
+        guard !s.agents.isEmpty || !s.questions.isEmpty else { showLater(notes, task: task); return }
+        showCard(BreakCard(agents: s.agents, questions: s.questions, notes: notes, task: task,
+            goTo: { a in AgentDesk.bringForward(a.app) },
+            withMe: { [weak self] a in self?.desk.mark(a.folder) },
+            answer: { [weak self] q, ok in self?.desk.answer(q, approve: ok) },
+            start: { [weak self] n in
+                guard let self else { return }
+                self.card?.close()
+                if self.model.core.phase == .idle { self.model.draft = n; self.panel.open() } else { self.model.start(task: n, minutes: self.model.lastMinutes) }
+            }, remove: { [weak self] n in
+                guard let self else { return }
+                var all = self.model.later
+                if let i = all.firstIndex(of: n) { all.remove(at: i); self.model.later = all }
+                self.laterBefore = all.count
+            }, close: { [weak self] in self?.card?.close() }))
+    }
+
+    /// The focus task ended (done, a break, cancelled). The parked thoughts card, if any, comes first and takes the agents with it.
+    private func focusTaskEnded() {
+        endTurn += 1
+        let mine = endTurn
+        pendingBreak = mine
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.pendingBreak == mine else { return }
+            self.pendingBreak = nil
+            self.showBreak(notes: [], task: self.desk.task)
+        }
+    }
+
+    /// "<name> is waiting on you." Clicking it brings the agent's terminal forward.
+    private func agentBubble(_ text: String, app: String?) {
+        guard !talking, !model.setup, model.ask == nil else { return }
+        say(text, icon: "terminal", seconds: 6) { AgentDesk.bringForward(app) }
+    }
+
+    /// ask_human: "notagoldfish: Deploy to staging?" with Dismiss and Approve. Unanswered, it stays for the break card.
+    private func askHuman(_ q: Question) {
+        guard !talking, !model.setup else { return }
+        askTurn += 1
+        let mine = askTurn
+        model.ask = Ask(text: "\(q.name): \(q.text)", yes: "Approve", no: "Dismiss") { [weak self] ok in
+            guard let self, self.askTurn == mine else { return }
+            self.model.ask = nil
+            self.desk.answer(q, approve: ok)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            if let self, self.askTurn == mine, self.model.ask != nil { self.model.ask = nil }
+        }
+    }
+
     private func showRecap(_ r: Recap) {
+        var r = r
+        r.agents = desk.dayText()
         let day = DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .none)
         showCard(RecapCard(recap: r, day: day, tomorrow: { [weak self] t in
             self?.model.defaults.set(t, forKey: "tomorrowTask")
@@ -168,13 +239,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var insightsWindow: InsightsWindow?
 
     private func showWeekly(_ w: Insights) {
+        var w = w
+        w.agents = desk.weekText()
         showCard(WeeklyCard(data: w, open: { [weak self] in self?.card?.close(); self?.showInsights() }, close: { [weak self] in self?.card?.close() }))
     }
 
     /// 1 to 9: the week from the memory, in one window.
     private func showInsights() {
         insightsWindow?.close()
-        let w = InsightsWindow(companion.insightsNow()) { [weak self] task, minutes in
+        var data = companion.insightsNow()
+        data.agents = desk.weekText()
+        let w = InsightsWindow(data) { [weak self] task, minutes in
             guard let self else { return }
             self.insightsWindow?.close()
             if self.model.core.phase == .idle { self.model.start(task: task, minutes: minutes) } else { self.model.draft = task; self.panel.open() }
@@ -187,7 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The timer as it stands, for the MCP server and anything else on this Mac that wants to read it.
     /// It also says whether assistants may see tabs and files. Rewritten whole each time, atomically; nothing in it is only here.
     private func writeState() {
-        let state = StateFile(timer: model.core, shareDetails: model.defaults.bool(forKey: Self.shareKey))
+        let state = StateFile(timer: model.core, shareDetails: model.defaults.bool(forKey: Self.shareKey),
+                              blockStart: desk?.blockStart, withYou: desk?.marked ?? [])
         try? encodeState(state)?.write(to: Model.dataDir.appendingPathComponent("state.json"), options: .atomic)
     }
 
@@ -238,9 +314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func clearAllMemory() {
-        guard confirmAlert("Clear all memory?", "Every remembered session goes, with where tasks were left, the Later list, Start Again, the history log and the backups. A running timer is not touched. This cannot be undone.", button: "Clear All") else { return }
+        guard confirmAlert("Clear all memory?", "Every remembered session goes, with where tasks were left, the Later list, Start Again, the history log, the agents' log and questions, and the backups. A running timer is not touched. This cannot be undone.", button: "Clear All") else { return }
         companion.clearAll()
         model.clearKept()
+        desk.reload()
         model.defaults.removeObject(forKey: "tomorrowTask")
         laterBefore = 0
         card?.close()
@@ -316,6 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Commands from Siri and Shortcuts, e.g. onetask://start?task=Write%20report%20for%2020%20minutes
 
     func application(_ a: NSApplication, open urls: [URL]) {
+        var acted = false
         for url in urls where url.scheme == "onetask" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let text = items.first { $0.name == "task" }?.value ?? ""
@@ -324,6 +402,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // Any web page or app can open a link. Only one carrying this install's token (the MCP server sends it) acts freely.
             // The rest keep what the Siri shortcuts need, and ask before replacing a task, cancelling one or parking a note.
             let host = url.host ?? "", trusted = tokenMatches(items.first { $0.name == "t" }?.value, token)
+            // An agent's hook or ask_human wrote something down: read it. Opened in the background, so focus stays where it is.
+            if host == "agent" { if trusted { desk?.reload() }; continue }
+            acted = true
             switch linkGate(host, trusted: trusted) {
             case .act: break
             case .ignore: continue
@@ -360,7 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             default: break
             }
         }
-        returnFocus()
+        if acted { returnFocus() }
     }
 
     /// Acts on a spoken sentence. Clear commands are handled at once; a new task goes through Apple's
@@ -446,6 +527,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func timerChanged() {
+        desk?.focus(focusBlockOn(model.core), task: model.core.task)
+        let taskOn = model.core.kind == .focus && model.core.phase != .idle
+        if focusTaskOn, !taskOn { focusTaskEnded() }
+        focusTaskOn = taskOn
         writeState()
         focus.update(front: NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 } ?? lastFront)
         guard model.core.phase == .idle || model.isRest else { return }
@@ -638,14 +723,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func say(_ message: String, icon: String = "mic.fill") {
+    /// `tap` is what a click on the bubble does while it shows this message.
+    private func say(_ message: String, icon: String = "mic.fill", seconds: Double = 3, tap: (() -> Void)? = nil) {
         model.talkLive = false
         model.talkIcon = icon
         model.talk = message
+        if let tap { model.talkTap = (text: message, run: tap) } else { model.talkTap = nil }
         let turn = pressTurn
         sayTurn += 1
         let mine = sayTurn
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if let self, self.sayTurn == mine, self.pressTurn == turn || !self.talking, self.model.talk == message { self.model.talk = nil }
         }
     }
@@ -733,6 +820,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sub.addItem(.separator())
             item(sub, "Clear All") { [weak self] in m.later = []; self?.laterBefore = 0 }
             submenu(menu, "Later (\(later.count))", sub)
+        }
+        let live = desk.agents.filter { $0.state != .ended }
+        if !live.isEmpty {
+            let sub = NSMenu(), now = Date()
+            for a in live {
+                let t = agentStatusText(a, now: now, withYou: desk.focusing && desk.withYou(a))
+                item(sub, t.count > 80 ? String(t.prefix(79)) + "…" : t) { AgentDesk.bringForward(a.app) }
+            }
+            let waiting = live.filter { $0.state == .waiting }.count
+            submenu(menu, waiting > 0 ? "Agents (\(waiting) waiting)" : "Agents", sub)
+        }
+        if !desk.focusing {
+            let s = desk.summary()
+            if !s.agents.isEmpty || !s.questions.isEmpty {
+                item(menu, "While You Focused…") { [weak self] in self.map { $0.showBreak(notes: [], task: $0.desk.task) } }
+            }
         }
         menu.addItem(.separator())
         if focus.locked {

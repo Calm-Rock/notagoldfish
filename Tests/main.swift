@@ -389,4 +389,106 @@ do {
     check(completeTask("Write re 20m", from: ranked) == nil && completeTask("  em", from: ranked) == nil, "not once a length is typed")
     check(completeTask("Write ", from: ranked)?.rest == "release notes", "a trailing space still completes")
 }
+
+// Agents: hooks
+do {
+    let n = hookLine(Data(#"{"session_id":"s1","cwd":"/Users/me/code/notagoldfish","hook_event_name":"Notification","message":"Claude needs\nyour permission to use Bash","prompt":"secret"}"#.utf8), now: t0, app: "com.apple.Terminal")
+    check(n == AgentLine(time: t0, session: "s1", folder: "/Users/me/code/notagoldfish", name: "notagoldfish", event: "Notification",
+                         message: "Claude needs your permission to use Bash", app: "com.apple.Terminal"), "hook: a notification, on one line \(String(describing: n))")
+    let p = hookLine(Data(#"{"session_id":"s1","cwd":"/x/api","hook_event_name":"UserPromptSubmit","prompt":"the secret plan"}"#.utf8), now: t0)
+    check(p?.event == "UserPromptSubmit" && p?.message == nil && p?.name == "api", "hook: a prompt is never kept")
+    check(hookLine(Data(#"{"session_id":"s1","cwd":"/x","hook_event_name":"PreToolUse"}"#.utf8), now: t0) == nil, "hook: other events are not written")
+    check(hookLine(Data("not json".utf8), now: t0) == nil && hookLine(Data(), now: t0) == nil, "hook: no input, no line")
+    check(folderName("/a/b/") == "b" && folderName("") == "agent", "folder names")
+    check(terminalApp(["__CFBundleIdentifier": "com.googlecode.iterm2", "TERM_PROGRAM": "Apple_Terminal"]) == "com.googlecode.iterm2"
+          && terminalApp(["TERM_PROGRAM": "Apple_Terminal"]) == "com.apple.Terminal" && terminalApp(["__CFBundleIdentifier": "a b;rm"]) == nil
+          && terminalApp([:]) == nil, "the terminal's app")
+    let back = decodeLines(String(decoding: encodeLine(n!)!, as: UTF8.self) + "\nbroken\n", as: AgentLine.self)
+    check(back == [n!], "lines round trip, a bad one is skipped")
+    check(trimmedLog("a\nb\nc\nd\n", keep: 2, over: 3) == "c\nd\n" && trimmedLog("a\nb\nc\n", keep: 2, over: 3) == nil, "log trimming")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("goldfish-agents-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let log = dir.appendingPathComponent("agents.jsonl")
+    for i in 0..<9 { appendLine(encodeLine(AgentLine(time: at(Double(i)), session: "s\(i)", folder: "/x", name: "x", event: "Stop"))!, to: log, keep: 5, over: 8) }
+    let kept = decodeLines(readText(log), as: AgentLine.self)
+    check(kept.count == 5 && kept.first?.session == "s4" && kept.last?.session == "s8", "the log stays bounded \(kept.map(\.session))")
+    try? FileManager.default.removeItem(at: dir)
+    let snippet = hooksJSON(command: shellQuoted("/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp") + " hook")
+    let obj = (try? JSONSerialization.jsonObject(with: Data(snippet.utf8))) as? [String: [String: [[String: [[String: String]]]]]]
+    check(obj?["hooks"]?.keys.sorted() == agentEvents.sorted()
+          && obj?["hooks"]?["Stop"]?.first?["hooks"]?.first?["command"] == "'/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp' hook", "hooks snippet")
+    check(shellQuoted("it's") == #"'it'\''s'"#, "shell quoting")
+}
+
+// Agents: states, with you, pings
+do {
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    func ev(_ s: Double, _ session: String, _ event: String, _ folder: String = "/code/api", _ message: String? = nil) -> AgentLine {
+        AgentLine(time: at(s), session: session, folder: folder, name: folderName(folder), event: event, message: message, app: "com.apple.Terminal")
+    }
+    let log = [ev(0, "a", "SessionStart"), ev(10, "a", "UserPromptSubmit"), ev(100, "a", "Notification", "/code/api", "Needs permission"),
+               ev(160, "a", "Notification", "/code/api", "Still needs it"), ev(400, "a", "Stop"), ev(500, "a", "Notification"), ev(800, "a", "UserPromptSubmit"), ev(900, "a", "Stop")]
+    let a = agentStates(log, now: at(1000), calendar: utc)
+    check(a.count == 1 && a[0].state == .done && a[0].turnsToday == 2 && a[0].waitedToday == 600 && a[0].lastPrompt == at(800), "a session replayed: waits and turns \(a)")
+    let waiting = agentStates(Array(log.prefix(4)), now: at(400), calendar: utc)[0]
+    check(waiting.state == .waiting && waiting.since == at(100) && waiting.message == "Still needs it" && waiting.waitedToday == 300, "asking again is the same wait")
+    let quiet = agentStates(Array(log.prefix(3)), now: at(100 + 3 * 3600), calendar: utc)[0]
+    check(quiet.state == .ended && quiet.waitedToday == 7200, "two quiet hours end it, and the wait stops counting there")
+    check(agentStates([ev(0, "b", "SessionStart"), ev(9, "b", "SessionEnd")], now: at(10))[0].state == .ended, "session end")
+
+    check(agentWithYou(folder: "/code/api", name: "api", lastPrompt: at(-300), task: "Write report", blockStart: at(0), marked: []), "typed to just before the block")
+    check(!agentWithYou(folder: "/code/api", name: "api", lastPrompt: at(-1200), task: "Write report", blockStart: at(0), marked: []), "typed to long before: background")
+    check(agentWithYou(folder: "/code/api", name: "api", lastPrompt: nil, task: "Write report", blockStart: at(0), marked: ["/code/api"]), "marked With me")
+    check(folderMatchesTask("api-server", "API docs") && folderMatchesTask("notagoldfish", "Fix the goldfish ring") && !folderMatchesTask("web", "Write report")
+          && !folderMatchesTask("notagoldfish", "Fix it"), "folder names like the task")
+
+    let before = agentStates(Array(log.prefix(2)), now: at(50)), after = agentStates(Array(log.prefix(3)), now: at(101))
+    var said = Set<String>()
+    check(agentNudges(before: before, after: after, focusing: true, withYou: { _ in true }, nudged: &said, now: at(101)).map { $0.text } == ["api is waiting on you."], "with you: told at once")
+    check(agentNudges(before: after, after: after, focusing: true, withYou: { _ in true }, nudged: &said, now: at(102)).isEmpty, "told once")
+    said = []
+    check(agentNudges(before: before, after: after, focusing: true, withYou: { _ in false }, nudged: &said, now: at(101)).isEmpty, "background: no bubble at first")
+    check(backgroundWaiting(after, focusing: true, withYou: { _ in false }) == 1 && backgroundWaiting(after, focusing: false, withYou: { _ in false }) == 0, "the dot counts background waits during focus only")
+    let later = agentStates(Array(log.prefix(4)), now: at(700))
+    check(agentNudges(before: after, after: later, focusing: true, withYou: { _ in false }, nudged: &said, now: at(700)).map { $0.text } == ["api has been waiting 10 min."], "one gentle word at ten minutes")
+    check(agentNudges(before: later, after: later, focusing: true, withYou: { _ in false }, nudged: &said, now: at(900)).isEmpty, "once per wait")
+    said = []
+    check(agentNudges(before: before, after: after, focusing: false, withYou: { _ in false }, nudged: &said, now: at(101)).count == 1, "no focus: every wait is told")
+    check(waitingLine(after) == "api is waiting" && waitingLine(before) == nil, "the line under the time")
+    let two = agentStates([ev(0, "a", "Notification"), ev(1, "b", "Notification", "/code/web"), ev(2, "c", "Notification", "/code/cli")], now: at(3))
+    check(waitingLine(two) == "api +2 waiting" && waitingLine(Array(two.prefix(2))) == "api, web waiting", "several waiting")
+    check(agentStatusText(after[0], now: at(461), withYou: false) == "api: waiting on you for 6 min (Needs permission)", "status text \(agentStatusText(after[0], now: at(461), withYou: false))")
+
+    let acts = agentActivity(log, from: at(0), to: at(1000), now: at(1000))
+    check(acts == [AgentActivity(name: "api", folder: "/code/api", app: "com.apple.Terminal", turns: 2, waited: 600)], "activity over a stretch")
+    check(agentsText([AgentActivity(name: "notagoldfish", folder: "/n", turns: 6, waited: 840)]) == "Agents: notagoldfish finished 6 turns, waited on you 14 min in all.", "the recap line")
+    check(agentsText([AgentActivity(name: "api", folder: "/a", turns: 1), AgentActivity(name: "web", folder: "/w")]) == "Agents: api finished 1 turn.", "only finished turns are named")
+    check(agentsText([]) == nil && agentsText([AgentActivity(name: "web", folder: "/w")]) == "Agents: web was busy.", "no activity, no line")
+    check(activityText(acts[0]) == "waited 10 min, finished 2 turns" && activityText(AgentActivity(name: "x", folder: "/x", turns: 1)) == "finished 1 turn", "break card rows")
+    check(agentsDayText(log, now: at(1000), calendar: utc) == "Agents: api finished 2 turns, waited on you 10 min in all.", "today's agents")
+    check(agentsDayText(log, now: at(1000 + 2 * 86400), calendar: utc) == nil, "another day, no agents line")
+    var r = Recap(); r.focused = 30; r.agents = agentsText(acts)
+    check(recapText(r, day: "Fri").hasSuffix("Agents: api finished 2 turns, waited on you 10 min in all."), "the recap says it")
+    var w = Insights(); w.agents = "Agents: api finished 2 turns."
+    check(weeklyText(w).contains("\nAgents: api finished 2 turns.\nNext week:"), "the week says it")
+}
+
+// Agents: questions
+do {
+    let q1 = QuestionLine(time: at(0), id: "q1", folder: "/code/api", name: "api", question: "Deploy to staging?", urgency: "now")
+    let q2 = QuestionLine(time: at(5), id: "q2", folder: "/code/web", name: "web", question: "Rename the page?", urgency: nil)
+    let a1 = QuestionLine(time: at(9), id: "q1", folder: "/code/api", name: "api", answer: "approved")
+    let a1again = QuestionLine(time: at(10), id: "q1", folder: "/code/api", name: "api", answer: "dismissed")
+    let qs = foldQuestions(decodeLines([q1, q2, a1, a1again].map { String(decoding: encodeLine($0)!, as: UTF8.self) }.joined(separator: "\n"), as: QuestionLine.self))
+    check(qs.map(\.status) == [.approved, .waiting] && qs[1].urgency == "at_break" && qs[0].urgency == "now", "questions and their first answer")
+    check(asksNow(urgency: "now", focusing: true, withYou: true) && !asksNow(urgency: "now", focusing: true, withYou: false)
+          && !asksNow(urgency: "at_break", focusing: true, withYou: true) && asksNow(urgency: "at_break", focusing: false, withYou: false), "when a question is shown")
+    var c = TimerCore(); c.start(task: "A", seconds: 600, now: t0)
+    check(focusBlockOn(c), "a running task is a focus block")
+    c.pause(now: at(1)); check(focusBlockOn(c), "a paused one too")
+    var b = TimerCore(); b.start(task: "Break", seconds: 300, kind: .rest, now: t0)
+    check(!focusBlockOn(b) && !focusBlockOn(TimerCore()), "a break or nothing is not")
+    let s = StateFile(timer: c, shareDetails: false, blockStart: at(-60), withYou: ["/code/api"])
+    check(decodeState(encodeState(s)!) == s, "the block and the marks round trip in state.json")
+}
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

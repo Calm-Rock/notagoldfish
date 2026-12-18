@@ -56,6 +56,7 @@ struct InsightsView: View {
             Text([changeText(data.thisWeek, data.lastWeek), "\(data.doneThisWeek) finished", "\(data.activeDays) active day\(data.activeDays == 1 ? "" : "s")"]
                 .filter { !$0.isEmpty }.joined(separator: "  ·  "))
                 .font(.system(size: 13)).foregroundStyle(.secondary)
+            if let a = data.agents { Text(a).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "lightbulb").foregroundStyle(fish)
                 Text(advice(data)).font(.system(size: 13.5, weight: .medium)).fixedSize(horizontal: false, vertical: true)
@@ -246,6 +247,7 @@ struct WeeklyCard: View {
                 if let b = bestHoursText(data.hours) { line("sun.max", b) }
                 if let d = data.drifts.first { line("fish", "Drifted most to \(d.what), \(hoursText(d.minutes)).") }
                 if let c = data.comebacks.first { line("arrow.uturn.backward", "Still open: \(c.task), \(c.days) days.") }
+                if let a = data.agents { line("terminal", a) }
             }
             Text(advice(data)).font(.system(size: 12.5, weight: .medium)).fixedSize(horizontal: false, vertical: true)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(fish.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))

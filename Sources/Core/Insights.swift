@@ -24,6 +24,7 @@ struct Insights: Equatable {
     var comebacks: [Comeback] = []          // open tasks that keep returning, last 30 days
     var switchesToday = 0, switchesThisWeek = 0, activeDays = 0
     var parked = 0, parkedStarted = 0       // last 30 days
+    var agents: String?                     // agentsWeekText, added by whoever has the agents log
 
     var finishRate: Double? {
         let ended = [Outcome.done, .stopped, .switched, .rested].reduce(0) { $0 + (outcomes[$1] ?? 0) }
@@ -163,6 +164,7 @@ func weeklyText(_ i: Insights) -> String {
     if let b = bestHoursText(i.hours) { out.append(b) }
     if let d = i.drifts.first { out.append("Drifted most to: \(d.what) (\(hoursText(d.minutes)))") }
     if let c = i.comebacks.first { out.append("Still open: \(c.task) (\(c.days) days, \(hoursText(c.minutes)))") }
+    if let a = i.agents { out.append(a) }
     out.append("Next week: " + advice(i))
     return out.joined(separator: "\n")
 }

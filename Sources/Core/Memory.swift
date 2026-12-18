@@ -184,10 +184,11 @@ struct Recap: Equatable {
     var unfinished: [String] = []
     var parked: [String] = []
     var drifts: [(what: String, minutes: Int)] = []
+    var agents: String?                                // agentsDayText, added by whoever has the agents log
     var isEmpty: Bool { focused == 0 && parked.isEmpty }
     static func == (a: Recap, b: Recap) -> Bool {
         a.focused == b.focused && a.done.map(\.task) == b.done.map(\.task) && a.done.map(\.minutes) == b.done.map(\.minutes)
-            && a.unfinished == b.unfinished && a.parked == b.parked && a.drifts.map(\.what) == b.drifts.map(\.what)
+            && a.unfinished == b.unfinished && a.parked == b.parked && a.drifts.map(\.what) == b.drifts.map(\.what) && a.agents == b.agents
     }
 }
 
@@ -221,6 +222,7 @@ func recapText(_ r: Recap, day: String) -> String {
     if !r.unfinished.isEmpty { out.append("Unfinished: " + r.unfinished.joined(separator: ", ")) }
     if !r.parked.isEmpty { out.append("Parked: " + r.parked.joined(separator: "; ")) }
     if let d = r.drifts.first { out.append("Drifted most to: \(d.what) (\(d.minutes) min)") }
+    if let a = r.agents { out.append(a) }
     return out.joined(separator: "\n")
 }
 

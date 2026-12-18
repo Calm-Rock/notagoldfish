@@ -93,6 +93,76 @@ struct LaterCard: View {
     }
 }
 
+// MARK: While you focused: agents, their questions and parked thoughts, at the break or when the task ends
+
+struct BreakCard: View {
+    @State var agents: [AgentActivity]
+    @State var questions: [Question]
+    @State var notes: [String]
+    let task: String
+    let goTo: (AgentActivity) -> Void
+    let withMe: (AgentActivity) -> Void
+    let answer: (Question, Bool) -> Void
+    let start: (String) -> Void
+    let remove: (String) -> Void
+    let close: () -> Void
+    @State private var marked: Set<String> = []
+    var body: some View {
+        Card(title: "While you focused", symbol: "terminal", close: close) {
+            if !task.isEmpty { Text("While you were on \(task).").font(.system(size: 12)).foregroundStyle(.secondary) }
+            if !agents.isEmpty {
+                section("Agents") {
+                    ForEach(agents, id: \.folder) { a in
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(a.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                Text(activityText(a)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            SmallButton(title: "Go to it") { goTo(a) }
+                            SmallButton(title: marked.contains(a.folder) ? "With me ✓" : "With me") { marked.insert(a.folder); withMe(a) }
+                                .help("Let its pings through for the rest of this task")
+                        }
+                    }
+                }
+            }
+            if !questions.isEmpty {
+                section("Questions") {
+                    ForEach(questions, id: \.id) { q in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("\(q.name): \(q.text)").font(.system(size: 13)).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 6) {
+                                Spacer()
+                                SmallButton(title: "Dismiss") { answer(q, false); questions.removeAll { $0.id == q.id } }
+                                SmallButton(title: "Approve", strong: true) { answer(q, true); questions.removeAll { $0.id == q.id } }
+                            }
+                        }
+                    }
+                }
+            }
+            if !notes.isEmpty {
+                section(notes.count == 1 ? "1 thing you parked" : "\(notes.count) things you parked") {
+                    ForEach(notes, id: \.self) { n in
+                        HStack(spacing: 8) {
+                            Button { remove(n); notes.removeAll { $0 == n } } label: {
+                                Image(systemName: "circle").font(.system(size: 14)).foregroundStyle(.secondary)
+                            }.buttonStyle(.plain).help("Done, remove it")
+                            Text(n).font(.system(size: 13)).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            SmallButton(title: "Start") { remove(n); start(n) }
+                        }
+                    }
+                }
+            }
+            HStack { Spacer(); SmallButton(title: "Later", action: close) }
+        }
+    }
+    private func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title.uppercased()).font(.system(size: 10, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
+            c()
+        }
+    }
+}
+
 // MARK: The day's recap
 
 struct RecapCard: View {
@@ -127,6 +197,9 @@ struct RecapCard: View {
             }
             if let d = recap.drifts.first {
                 Text("Drifted most to \(d.what), \(hoursText(d.minutes)).").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            if let a = recap.agents {
+                Text(a).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 SmallButton(title: copied ? "Copied" : "Copy") {

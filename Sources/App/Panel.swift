@@ -138,6 +138,12 @@ final class PillPanel: NSPanel {
                                                  eventNumber: e.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(away) }
                 return
             }
+            // An agent's bubble: a click goes to its terminal.
+            if let t = model.talkTap, model.talk == t.text, model.ask == nil, !model.setup {
+                model.talkTap = nil; model.talk = nil
+                t.run()
+                return
+            }
             if downAt != nil, model.core.phase == .idle, !model.setup, !model.dialShown, model.ask == nil { open(); return }   // a question's buttons get their click
         default: break
         }

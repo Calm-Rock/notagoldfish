@@ -78,7 +78,7 @@ The app ships with an MCP server at `Not A Goldfish.app/Contents/MacOS/goldfish-
 claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"
 ```
 
-For other clients, use the same path as the `command` of a stdio server. Tools: `get_status`, `start_task`, `pause`, `resume`, `finish_task`, `cancel_task`, `take_break`, `add_time`, `remove_time`, `park_thought`, `list_parked`, `today_recap`, `weekly_insights`, `where_was_i`, `usual_time`, `history`, `open_insights`.
+For other clients, use the same path as the `command` of a stdio server. Tools: `get_status`, `start_task`, `pause`, `resume`, `finish_task`, `cancel_task`, `take_break`, `add_time`, `remove_time`, `park_thought`, `list_parked`, `today_recap`, `weekly_insights`, `where_was_i`, `usual_time`, `history`, `open_insights`, and for coding agents `ask_human`, `check_replies`, `agents_status` (see Working with agents below).
 
 - **Token.** On first launch the app writes a random token (32 hex characters) to the file `token` in its data folder, readable only by you. The server reads it and sends it with every command (`t=<token>`), which is how the app tells an assistant you set up from a link on a web page. See Links below.
 - **No silent switching.** `start_task` will not replace a task that is running or paused: it returns an error naming the task and its time left. It replaces only when called with `replace=true`, which an assistant should pass only when you asked to switch.
@@ -95,10 +95,43 @@ Any app or web page can open a `onetask://` link, so a link acts on its own only
 - Anything that would replace the task on now, cancel it or park a note asks first in the ring's bubble ("Switch to Call the bank?" with Switch and Keep). No answer in 20 seconds means no.
 - Everything else is ignored.
 
+## Working with agents
+
+Your agents respect your focus, and you remember what they are doing. The goldfish never blocks or hides an agent's own terminal prompts; it only decides when to ping you, and it remembers.
+
+An agent counts as **with you** for the focus block on now when you typed to it during the block or in the 10 minutes before it started, when its folder name shares a word with the task name, or when you marked it **With me** (for the rest of that task). Agents never get a timer of their own.
+
+**Ping rules, while a focus block runs** (running or paused):
+
+- An agent with you starts waiting (a permission prompt, or idle at its input): the ring's bubble says "<name> is waiting on you." at once. Click it to bring that agent's terminal app forward.
+- Any other agent starts waiting: no bubble. A small orange dot on the ring counts the background agents waiting, and they wait for the break. After 10 minutes of waiting, one gentle bubble: "<name> has been waiting 10 min." Once per wait.
+- An agent finishing its turn never pings during focus. It goes to the break list.
+- No focus block running (nothing on, a break, or time's up): every agent that starts waiting gets the bubble at once.
+- Hovering the dial shows the waiting agents in one short line under the time. The menu has an **Agents** list too.
+- Focus mode never hides the app an agent runs in (as its hooks report it), whatever the always allowed list says.
+
+**While you focused.** At the break, or when the task ends, a card lists the agents that waited (and how long) or finished turns, each with **Go to it** (brings its terminal app forward) and **With me** (its pings come through for the rest of this task), the open `ask_human` questions with **Approve** and **Dismiss**, and the thoughts you parked. It never shows during focus. **While You Focused…** in the menu brings it back. The evening recap and the weekly insights add a line such as "Agents: notagoldfish finished 6 turns, waited on you 14 min in all." when agents were busy.
+
+**Setting up the hooks.** The check-ins come from Claude Code's hooks, so they do not depend on the model remembering to call a tool. Run
+
+```sh
+"/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp" hooks-snippet
+```
+
+and paste what it prints into `~/.claude/settings.json` (merge it into `"hooks"` if you already have some; the app never edits that file). It adds `goldfish-mcp hook` to SessionStart, UserPromptSubmit, Notification, Stop and SessionEnd. The hook reads Claude Code's event from stdin, appends one line to `agents.jsonl`, and tells a running app to look (`onetask://agent` with the token, opened in the background). It never prints, always exits 0, makes no network calls and does not open the app if it is closed: the app reads the file when it starts. `goldfish-mcp` with no subcommand is still the MCP server.
+
+**MCP tools for agents.**
+
+- `ask_human(question, urgency)`: `urgency` is `at_break` (the default) or `now`. The question is recorded for the agent in the server's folder. During focus, `now` from an agent that is with you shows the bubble with Approve and Dismiss; everything else waits for the break card. Outside focus it shows at once. It answers in plain text with which happened and when the break is due.
+- `check_replies()`: this folder's questions, each approved, dismissed or waiting.
+- `agents_status()`: what each agent is doing (working, waiting on you and for what, finished its turn), which are with you, and the questions still open.
+
+**What is stored.** In the data folder, `agents.jsonl`: one line per event with the time, Claude Code's session id, the folder path and name, the event, the app the terminal runs in, and for a Notification the agent's own notification text (such as "Claude needs your permission to use Bash"). It keeps the last 2,000 lines once it passes 3,000. `questions.jsonl`: each `ask_human` question with its folder, urgency and answer. No code, no prompts, no transcripts. **Clear All Memory…** removes both. Assistants connected through the MCP server can read them through `agents_status` and `check_replies`.
+
 ## Privacy
 
 - **What it reads.** The app in front, all the time a task runs. With Accessibility allowed: window titles and the document open in a window. Tab titles and URLs from Chrome, Safari, Edge and Brave (with Automation allowed) and from Firefox (its own session file). It reads these when a task stops or pauses, to reopen them later, and during a task it checks the front tab's address against the distraction list. It does not read pages, keystrokes or the screen.
-- **Where it lives.** In `~/Library/Application Support/OneTask`, as plain files on this Mac: `memory.json` (sessions and where they were left), one rolling backup `memory.bak.json`, `later.txt`, `history.csv`, `state.json` and `token`. If `memory.json` ever cannot be read it is copied to `memory-unreadable-<date>.json` before anything is written, and the backup is used.
+- **Where it lives.** In `~/Library/Application Support/OneTask`, as plain files on this Mac: `memory.json` (sessions and where they were left), one rolling backup `memory.bak.json`, `later.txt`, `history.csv`, `state.json`, `token`, and with agents `agents.jsonl` and `questions.jsonl` (see Working with agents). If `memory.json` ever cannot be read it is copied to `memory-unreadable-<date>.json` before anything is written, and the backup is used.
 - **What leaves the Mac.** Nothing. The app makes no network connections. The one way out is an assistant you connect through the MCP server, which sees what is listed under "What is shared" above.
 - **Never recorded.** Chrome incognito windows and Firefox private windows (Safari does not say which of its windows are private, so list the sites instead). Anything on the **Never record** list in Settings, Memory: sites such as `bank.com` (subdomains included) and apps by name. What you say is not written anywhere (set the defaults key `debugVoiceLog` to keep the last 50 sentences in `heard.txt` for tracing misreads).
 - **Forgetting.** **Forget a task** in Settings, Memory removes every session of one task, with where it was left and its estimates, from the memory, the backup, Start Again and the history log. **Clear All Memory…** next to it removes all sessions, the Later list, the history log and the backups. Both ask first, and neither can be undone.

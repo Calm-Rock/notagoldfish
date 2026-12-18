@@ -123,19 +123,27 @@ func writeLater(_ notes: [String], to url: URL, now: Date) {
 struct StateFile: Codable, Equatable {
     var timer = TimerCore()
     var shareDetails = false          // "Share tabs and files with assistants"
-    private enum Keys: String, CodingKey { case version, shareDetailsWithAssistants }
+    var blockStart: Date?             // when the focus block on now began: agents typed to just before it are with you
+    var withYou: [String] = []        // agent folders marked "With me" for this task
+    private enum Keys: String, CodingKey { case version, shareDetailsWithAssistants, focusBlockStart, agentsWithYou }
 
-    init(timer: TimerCore = TimerCore(), shareDetails: Bool = false) { self.timer = timer; self.shareDetails = shareDetails }
+    init(timer: TimerCore = TimerCore(), shareDetails: Bool = false, blockStart: Date? = nil, withYou: [String] = []) {
+        self.timer = timer; self.shareDetails = shareDetails; self.blockStart = blockStart; self.withYou = withYou
+    }
     init(from d: Decoder) throws {
         timer = try TimerCore(from: d)
         let c = try d.container(keyedBy: Keys.self)
         shareDetails = (try? c.decodeIfPresent(Bool.self, forKey: .shareDetailsWithAssistants)) ?? false
+        blockStart = (try? c.decodeIfPresent(Date.self, forKey: .focusBlockStart)) ?? nil
+        withYou = (try? c.decodeIfPresent([String].self, forKey: .agentsWithYou)) ?? []
     }
     func encode(to e: Encoder) throws {
         try timer.encode(to: e)
         var c = e.container(keyedBy: Keys.self)
         try c.encode(2, forKey: .version)
         try c.encode(shareDetails, forKey: .shareDetailsWithAssistants)
+        try c.encodeIfPresent(blockStart, forKey: .focusBlockStart)
+        try c.encode(withYou, forKey: .agentsWithYou)
     }
 }
 

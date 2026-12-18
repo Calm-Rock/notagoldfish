@@ -10,7 +10,9 @@ final class FocusGuard {
     /// How many apps a locked task keeps.
     var mostApps: Int { focusApps(model.defaults.object(forKey: "focusApps") as? Int) }
     /// Never blocked: needed to answer a system question, take a call or reach a coding agent. The list is in Settings.
-    private var exempt: Set<String> { systemAllowed.union(model.defaults.stringArray(forKey: "alwaysAllowed") ?? defaultAlwaysAllowed) }
+    private var exempt: Set<String> { systemAllowed.union(model.defaults.stringArray(forKey: "alwaysAllowed") ?? defaultAlwaysAllowed).union(agentApps()) }
+    /// The apps coding agents run in (from their hooks), so an agent's own prompts are never hidden, whatever the list says.
+    var agentApps: () -> Set<String> = { [] }
     private var tabMost: Int { tabLimit(model.defaults.object(forKey: "tabLimit") as? Int) }
     private var closesTabs: Bool { model.defaults.string(forKey: "tabOverLimit") == TabOverflow.close.rawValue }
 

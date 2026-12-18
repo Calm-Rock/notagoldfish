@@ -2,6 +2,7 @@ import SwiftUI
 
 private let blue = Color(hue: 0.58, saturation: 0.75, brightness: 0.95)
 private let coral = Color(red: 0.95, green: 0.38, blue: 0.32)
+private let orange = Color(red: 0.941, green: 0.408, blue: 0.169)     // the goldfish, as on the cards
 
 private extension View {
     /// Apple's Liquid Glass, or the older blur before macOS 26.
@@ -95,19 +96,30 @@ private struct DialView: View {
         }
         .frame(width: d, height: d)
         .glass(Circle())
+        .overlay(alignment: .topTrailing) {
+            // Agents outside the focus block waiting on you: counted, not announced.
+            if !open, m.agentDot > 0 {
+                Text("\(min(m.agentDot, 9))").font(.system(size: 7.5, weight: .bold).monospacedDigit()).foregroundStyle(.white)
+                    .frame(width: 11, height: 11).background(Circle().fill(orange)).offset(x: 4, y: -4)
+                    .accessibilityHidden(true)
+            }
+        }
         .offset(open ? .zero : m.dotOffset)
         .accessibilityElement(children: open ? .contain : .combine)
-        .accessibilityLabel(m.core.phase == .idle ? "Not A Goldfish, start a task" : "\(m.core.task), \(m.timeText)")
+        .accessibilityLabel((m.core.phase == .idle ? "Not A Goldfish, start a task" : "\(m.core.task), \(m.timeText)")
+                            + (m.agentDot > 0 ? ", \(m.agentDot) agent\(m.agentDot == 1 ? "" : "s") waiting" : ""))
         .accessibilityAction { if m.core.phase == .idle { m.setup = true } else { m.pinned = true } }
         .help(m.core.phase == .idle ? "Click to start a task" : "")
     }
 
     private var face: some View {
         VStack(spacing: 5) {
+            // With agents waiting, the task keeps one line so the line about them fits under the time.
+            let agents = m.agentLine
             Text(finished && m.isRest ? "Break's over" : m.core.task)
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
-                .multilineTextAlignment(.center).lineLimit(2).truncationMode(.tail)
-                .frame(width: 102).frame(height: 32, alignment: .bottom)
+                .multilineTextAlignment(.center).lineLimit(agents == nil ? 2 : 1).truncationMode(.tail)
+                .frame(width: 102).frame(height: agents == nil ? 32 : 16, alignment: .bottom)
                 .help(m.core.task)
             Button { if !finished { m.togglePause() } } label: {
                 Text((finished ? "+" : "") + m.timeText)
@@ -118,6 +130,10 @@ private struct DialView: View {
             }
             .buttonStyle(.plain)
             .help(finished ? "Time's up" : paused ? "Paused. Click to resume" : "Click to pause")
+            if let agents {
+                Text(agents).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail).frame(width: 112).padding(.top, -3)
+            }
             HStack(spacing: 4) {
                 if finished {
                     RoundButton(symbol: "plus", label: "5 more minutes") { m.extend() }
