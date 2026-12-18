@@ -189,6 +189,7 @@ private struct SetupView: View {
         VStack(spacing: 10) {
             TextField("Task name", text: $m.draft, prompt: Text(missing ? "Name the task first" : "What's the one thing?").foregroundStyle(.secondary))
                 .textFieldStyle(.plain).font(.system(size: 15, weight: .medium))
+                .overlay(alignment: .leading) { completionHint }
                 .focused($focus, equals: .name)
                 .onSubmit { m.submit() }
             HStack(spacing: 5) {
@@ -229,6 +230,18 @@ private struct SetupView: View {
         .onExitCommand { m.setup = false }
         .onChange(of: m.nudgeName) { missing = true; focus = .name }
         .onChange(of: m.hint?.minutes) { m.onLayout?() }
+    }
+
+    /// A past task name in grey after the typed text: the rest of it, or the whole name when only its words matched.
+    /// Tab or Right arrow takes it (PillPanel.sendEvent).
+    @ViewBuilder private var completionHint: some View {
+        if let c = m.completion {
+            let typed = Text(m.draft).foregroundColor(.clear)
+            let rest = Text(c.rest ?? "   → " + c.name).foregroundColor(.secondary)
+            Text("\(typed)\(rest)")
+                .font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 
     /// The chip Return will start.

@@ -145,9 +145,22 @@ check(lastPlace(for: "Call mom", in: hist, now: day0) == nil, "nothing for other
 check(lastPlace(for: "Write report", in: hist, now: day0.addingTimeInterval(40 * 86400)) == nil, "a month later it is gone")
 let miss = missing(snap, openURLs: ["https://docs.google.com/d/1"], openFiles: [])
 check(miss.tabs.map(\.title) == ["Data"] && miss.files == ["/a.pdf"], "reopens only what is closed")
-check(distraction(inTitle: "Cats - YouTube", task: "Write report") == "YouTube", "spots a distracting site")
-check(distraction(inTitle: "Cats - YouTube", task: "Edit YouTube video") == nil, "unless it is the task")
-check(distraction(inTitle: "Q3 report - Google Docs", task: "Write report") == nil, "work is not drift")
+do {
+    let list = defaultDistractions + ["Steam"]
+    check(distraction(host: "https://www.youtube.com/watch?v=1", app: "Google Chrome", task: "Write report", list: list) == "YouTube", "spots a distracting site by host")
+    check(distraction(host: "m.youtube.com", app: "Safari", task: "Write report", list: list) == "YouTube", "subdomains count")
+    check(distraction(host: "https://www.youtube.com/", app: "Firefox", task: "Edit YouTube video", list: list) == nil, "unless it is the task")
+    check(distraction(host: "https://docs.google.com/d/1", app: "Firefox", task: "Write report", list: list) == nil, "work is not drift")
+    check(distraction(host: "https://notyoutube.com/", app: "Firefox", task: "Write", list: list) == nil
+          && distraction(host: "https://youtube.com.evil.io/", app: "Firefox", task: "Write", list: list) == nil, "only the host itself")
+    check(distraction(host: "https://docs.google.com/search?q=youtube.com", app: "Chrome", task: "Write", list: list) == nil, "an address that only mentions a site is not it")
+    check(distraction(host: "https://x.com/home", app: "Arc", task: "Fix bug", list: list) == "X", "X is not every task with an x in it")
+    check(distraction(host: "https://x.com/home", app: "Arc", task: "Post on X", list: list) == nil, "but a task about X is")
+    check(distraction(host: nil, app: "Steam", task: "Write", list: list) == "Steam" && distraction(host: nil, app: "Steam Link", task: "Write", list: list) == nil, "apps by exact name")
+    check(distraction(host: nil, app: "steam", task: "Write", list: list) == "steam" && distraction(host: nil, app: "YouTube", task: "Write", list: list) == nil, "case aside, and a site entry is not an app")
+    check(distraction(host: "https://news.ycombinator.com/", app: "Safari", task: "Write", list: ["ycombinator.com"]) == "ycombinator.com", "a site without a name keeps its host")
+    check(distraction(host: "https://www.youtube.com/", app: "Safari", task: "Write", list: []) == nil, "an empty list catches nothing")
+}
 let today = [ses("Write report", 25, 25, .switched, 1, parked: ["Pay hosting bill"], drifts: [Drift(at: day0, what: "YouTube", minutes: 6)]),
              ses("Emails", 15, 15, .done, 2), ses("Writing reports", 25, 30, .done, 3), ses("Plan launch", 50, 20, .stopped, 4), ses("Old", 25, 25, .done, -30)]
 let r = recap(today, day: day0.addingTimeInterval(3 * 3600), calendar: { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }())
@@ -325,5 +338,55 @@ do {
     let csv = "finished_at,minutes,task\n2026-01-01T10:00:00Z,25,\"Write report\"\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\n2026-01-02T10:00:00Z,30,\"write report\"\n"
     check(csvForgetting("Write report", in: csv) == "finished_at,minutes,task\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\n", "history log forgets the task")
     check(csvForgetting("Emails, \"urgent\"", in: csv).split(separator: "\n").count == 3 && csvForgetting("task", in: csv) == csv, "quoted names, and the heading stays")
+}
+// Focus mode: tab limits
+do {
+    var three = TabLimit(most: 3)
+    check(three.extra(in: ["1", "2", "3"]).isEmpty && three.extra(in: ["1", "2", "3", "4"]) == ["4"], "the limit is a setting")
+    var warn = TabLimit(most: 4)
+    check(warn.unwarned(in: ["1", "2", "3", "4"]).isEmpty && warn.unwarned(in: ["1", "2", "3", "4", "5"]) == ["5"], "warns about the fifth tab")
+    check(warn.unwarned(in: ["1", "2", "3", "4", "5"]).isEmpty, "once, though it stays open")
+    check(warn.unwarned(in: ["1", "2", "3", "4", "5", "6"]) == ["6"], "a sixth is new news")
+    check(warn.unwarned(in: ["2", "3", "4", "5", "6"]).isEmpty && warn.unwarned(in: ["2", "3", "4", "5", "6", "7"]) == ["7"], "closing one makes room for a warned tab")
+    var count = CountLimit(most: 4)
+    check(!count.opened(2) && !count.opened(4) && count.opened(5) && !count.opened(5), "count: the fifth tab, once")
+    check(!count.opened(4) && !count.opened(3) && !count.opened(4) && count.opened(5), "count: room again below the limit")
+    var busy = CountLimit(most: 4)
+    check(!busy.opened(7) && busy.opened(8) && !busy.opened(6) && busy.opened(7), "count: tabs open at the start are allowed until closed")
+    check(insertedIndex(old: ["a", "b", "c"], new: ["a", "b", "c", "d"]) == 3 && insertedIndex(old: ["a", "b", "c"], new: ["a", "x", "b", "c"]) == 1, "finds the new tab, even beside the current one")
+    check(insertedIndex(old: [], new: ["a"]) == 0 && insertedIndex(old: ["a", "b"], new: ["a", "c", "d"]) == nil && insertedIndex(old: ["a"], new: ["a"]) == nil, "nothing when more changed")
+    check(overLimitText(5) == "That's tab 5. Close one?", "the warning")
+}
+
+// Settings
+do {
+    check(HotKey.standard.label == "⌃⌥T" && HotKey.standard.isUsable, "the standard shortcut")
+    let k = HotKey(keyCode: 49, key: "Space", command: true, shift: true)
+    check(k.label == "⇧⌘Space" && k.isUsable && !HotKey(keyCode: 17, key: "T", shift: true).isUsable && !HotKey(keyCode: 17, key: "T").isUsable, "a shortcut needs ⌘, ⌥ or ⌃")
+    check((try? JSONDecoder().decode(HotKey.self, from: JSONEncoder().encode(k))) == k, "shortcut round trips")
+    check(focusApps(nil) == 3 && focusApps(2) == 2 && focusApps(4) == 4 && focusApps(9) == 3, "apps kept: 2, 3 or 4")
+    check(tabLimit(nil) == 4 && tabLimit(0) == 0 && tabLimit(8) == 8 && tabLimit(5) == 4, "tab limit choices")
+    check(firstLaunchDefaults(launchedBefore: false) == ["wakePhrase": false, "focusMode": false], "a new install starts quiet")
+    check(firstLaunchDefaults(launchedBefore: true) == ["wakePhrase": true], "an update keeps the wake phrase")
+    check(!defaultAlwaysAllowed.contains("com.electron.wispr-flow") && defaultAlwaysAllowed.contains("com.apple.Terminal") && defaultAlwaysAllowed.contains("us.zoom.xos"), "always allowed: calls and terminals")
+    check(defaultAlwaysAllowed.allSatisfy { knownAppNames[$0] != nil }, "every default has a name")
+}
+
+// Task name autocomplete
+do {
+    let now = day0
+    let past = [ses("Write report", 25, 25, .done, -24 * 60), ses("Write report", 25, 25, .done, -24 * 50), ses("Write report", 25, 25, .done, -24 * 40),
+                ses("Write release notes", 25, 25, .done, -1), ses("Emails", 15, 15, .done, -2), ses("emails", 15, 15, .done, -3), ses("Call mom", 10, 10, .done, -24 * 200)]
+    let ranked = rankedTaskNames(past, now: now)
+    check(ranked.first == "Emails" && ranked.filter { $0.lowercased() == "emails" }.count == 1, "frequent and recent first, once each \(ranked)")
+    check(ranked.firstIndex(of: "Write release notes")! < ranked.firstIndex(of: "Write report")!, "recent beats old \(ranked)")
+    check(completeTask("Write re", from: ranked) == TaskCompletion(name: "Write release notes", rest: "lease notes"), "inline completion")
+    check(completeTask("write rep", from: ranked) == TaskCompletion(name: "Write report", rest: "ort"), "any case, the stored spelling wins")
+    check(completeTask("em", from: ranked) == TaskCompletion(name: "Emails", rest: "ails"), "two letters are enough")
+    check(completeTask("report", from: ranked) == TaskCompletion(name: "Write report", rest: nil), "matches a word")
+    check(completeTask("notes rel", from: ranked) == TaskCompletion(name: "Write release notes", rest: nil), "words in any order")
+    check(completeTask("e", from: ranked) == nil && completeTask("Emails", from: ranked) == nil && completeTask("zz", from: ranked) == nil, "nothing for one letter, an exact name or no match")
+    check(completeTask("Write re 20m", from: ranked) == nil && completeTask("  em", from: ranked) == nil, "not once a length is typed")
+    check(completeTask("Write ", from: ranked)?.rest == "release notes", "a trailing space still completes")
 }
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

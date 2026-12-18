@@ -97,13 +97,83 @@ func missing(_ snap: Snapshot, openURLs: Set<String>, openFiles: Set<String>) ->
 
 // MARK: Drifting
 
-private let distractions = ["YouTube", "Instagram", "Reddit", "Netflix", "Facebook", "Twitter", "/ X", "Prime Video", "Hotstar", "TikTok", "Twitch"]
+/// The distraction list a new install starts with. Editable in Settings.
+let defaultDistractions = ["youtube.com", "instagram.com", "reddit.com", "netflix.com", "facebook.com", "twitter.com", "x.com",
+                           "primevideo.com", "hotstar.com", "tiktok.com", "twitch.tv"]
 
-/// The distracting site a window title belongs to, unless the task itself is about it ("Edit YouTube video").
-func distraction(inTitle title: String, task: String) -> String? {
-    guard let hit = distractions.first(where: { title.range(of: $0, options: .caseInsensitive) != nil }) else { return nil }
-    let name = hit == "/ X" ? "X" : hit
-    return task.range(of: name, options: .caseInsensitive) == nil ? name : nil
+private let siteNames = ["youtube.com": "YouTube", "instagram.com": "Instagram", "reddit.com": "Reddit", "netflix.com": "Netflix",
+                         "facebook.com": "Facebook", "twitter.com": "Twitter", "x.com": "X", "primevideo.com": "Prime Video",
+                         "hotstar.com": "Hotstar", "tiktok.com": "TikTok", "twitch.tv": "Twitch"]
+
+/// "youtube.com" -> "YouTube". Sites it has no name for keep their host.
+func siteName(_ host: String) -> String { siteNames[host] ?? host }
+
+/// The task names it ("Edit YouTube video"), so being there is the work.
+private func mentions(_ task: String, _ name: String) -> Bool {
+    let low = task.lowercased(), n = name.lowercased()
+    let words = low.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    if n.contains(" ") { return low.contains(n) || words.contains(n.replacingOccurrences(of: " ", with: "")) }
+    return words.contains(n) || words.contains(String(n.split(separator: ".").first ?? ""))
+}
+
+/// The distraction the front window is on, by the page's host or the app's exact name, unless the task is about it.
+/// An entry with a dot is a site ("youtube.com" also covers "m.youtube.com"); one without is an app name ("Steam").
+func distraction(host: String?, app: String, task: String, list: [String]) -> String? {
+    let h = host.map(hostOf) ?? ""
+    for raw in list {
+        let e = raw.trimmingCharacters(in: .whitespaces)
+        guard !e.isEmpty else { continue }
+        let name: String
+        if e.contains(".") {
+            let site = hostOf(e)
+            guard !h.isEmpty, !site.isEmpty, h == site || h.hasSuffix("." + site) else { continue }
+            name = siteName(site)
+        } else {
+            guard !app.isEmpty, app.caseInsensitiveCompare(e) == .orderedSame else { continue }
+            name = app
+        }
+        return mentions(task, name) ? nil : name
+    }
+    return nil
+}
+
+// MARK: Task names that converge
+
+/// Distinct past task names, best first: used often and lately. Each keeps its latest spelling.
+func rankedTaskNames(_ sessions: [Session], now: Date) -> [String] {
+    var score: [String: Double] = [:], name: [String: String] = [:], last: [String: Date] = [:]
+    for s in sessions {
+        let k = s.task.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !k.isEmpty else { continue }
+        let days = max(0, now.timeIntervalSince(s.started) / 86400)
+        score[k, default: 0] += 1 / (1 + days / 7)
+        if s.started >= last[k] ?? .distantPast { last[k] = s.started; name[k] = s.task.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+    return score.keys.sorted { a, b in
+        score[a]! != score[b]! ? score[a]! > score[b]! : (last[a]!, a) > (last[b]!, b)
+    }.compactMap { name[$0] }
+}
+
+/// A past name offered while typing. `rest` is the inline completion when the name starts with what was typed;
+/// nil when it matched by words instead ("report" -> "Write report").
+struct TaskCompletion: Equatable { var name: String; var rest: String? }
+
+func completeTask(_ typed: String, from ranked: [String]) -> TaskCompletion? {
+    let t = typed.trimmingCharacters(in: .whitespaces)
+    guard t.count >= 2, parseEntry(typed).minutes == nil, !typed.hasPrefix(" ") else { return nil }
+    let others = ranked.filter { !sameTaskName($0, typed) }
+    if let n = others.first(where: { $0.range(of: typed, options: [.caseInsensitive, .anchored]) != nil }),
+       let r = n.range(of: typed, options: [.caseInsensitive, .anchored]) {
+        return TaskCompletion(name: n, rest: String(n[r.upperBound...]))
+    }
+    // Every word typed starts a word of the name, in any order.
+    let parts = t.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    guard t.count >= 3, !parts.isEmpty else { return nil }
+    let hit = others.first { n in
+        let words = n.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        return parts.allSatisfy { p in words.contains { $0.hasPrefix(p) } }
+    }
+    return hit.map { TaskCompletion(name: $0, rest: nil) }
 }
 
 // MARK: Daily recap

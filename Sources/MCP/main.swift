@@ -30,7 +30,7 @@ func loadSessions() -> [Session] {
 func loadStateFile() -> StateFile? { (try? Data(contentsOf: stateURL)).flatMap(decodeState) }
 func loadState() -> TimerCore? { loadStateFile()?.timer }
 
-/// The user's choice in the app's menu, "Share tabs and files with assistants". Off unless the app wrote otherwise.
+/// The user's choice in the app's Settings, "Share tabs and files with assistants". Off unless the app wrote otherwise.
 func sharing() -> Bool { loadStateFile()?.shareDetails ?? false }
 
 let laterURL = dataDir.appendingPathComponent("later.txt")
@@ -173,7 +173,7 @@ let tools: [Tool] = [
         return (out.joined(separator: "\n"), false)
     },
 
-    Tool(name: "where_was_i", description: "Where a task was left. Returns the task, when it stopped, the names of the apps it used and how many tabs and files were open. The last window title, page titles, URLs and file paths are returned only if the user turned on \"Share tabs and files with assistants\" in the app's menu; otherwise it says they are hidden. Leave out the task for the most recent one. Starting the task with start_task reopens them either way.",
+    Tool(name: "where_was_i", description: "Where a task was left. Returns the task, when it stopped, the names of the apps it used and how many tabs and files were open. The last window title, page titles, URLs and file paths are returned only if the user turned on \"Share tabs and files with assistants\" in the app's Settings; otherwise it says they are hidden. Leave out the task for the most recent one. Starting the task with start_task reopens them either way.",
          properties: ["task": ["type": "string"]], required: [], readOnly: true) { a in
         let all = loadSessions()
         guard let task = str(a, "task") ?? all.last(where: { $0.snapshot.map { !$0.isEmpty } == true })?.task,
@@ -189,7 +189,7 @@ let tools: [Tool] = [
         return ("Tasks like \"\(t)\" usually take \(u.minutes) min (from \(u.count) finished sessions).", false)
     },
 
-    Tool(name: "history", description: "Past focus sessions, newest first. Returns for each: when, the task text, minutes spent against planned, how it ended, the apps or sites drifted to, and how many tabs and files were left open. The last window title is added only if the user turned on \"Share tabs and files with assistants\" in the app's menu; URLs and file paths are never listed here (see where_was_i).",
+    Tool(name: "history", description: "Past focus sessions, newest first. Returns for each: when, the task text, minutes spent against planned, how it ended, the apps or sites drifted to, and how many tabs and files were left open. The last window title is added only if the user turned on \"Share tabs and files with assistants\" in the app's Settings; URLs and file paths are never listed here (see where_was_i).",
          properties: ["days": ["type": "integer", "minimum": 1, "maximum": 90, "description": "How far back, default 7"],
                       "query": ["type": "string", "description": "Only tasks like this"]], required: [], readOnly: true) { a in
         let days = min(max(int(a, "days") ?? 7, 1), 90), q = str(a, "query"), share = sharing()
@@ -236,7 +236,7 @@ func handle(_ msg: [String: Any]) {
         reply(id, ["protocolVersion": ["2025-06-18", "2025-03-26", "2024-11-05"].contains(asked) ? asked : "2025-06-18",
                    "capabilities": ["tools": ["listChanged": false]],
                    "serverInfo": ["name": "not-a-goldfish", "title": "Not A Goldfish", "version": version],
-                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. Tabs, page titles and file paths are shared only if the user allowed it in the app's menu."])
+                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. Tabs, page titles and file paths are shared only if the user allowed it in the app's Settings."])
     case "ping": reply(id, [:])
     case "tools/list":
         reply(id, ["tools": tools.map { t in

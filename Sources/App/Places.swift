@@ -8,7 +8,16 @@ import Compression
 @MainActor
 enum Places {
     static let chrome = "com.google.Chrome", safari = "com.apple.Safari", firefox = "org.mozilla.firefox"
+    static let edge = "com.microsoft.edgemac", brave = "com.brave.Browser", arc = "company.thebrowser.Browser"
+    /// Browsers that share Chrome's AppleScript dictionary.
+    static let chromium: Set<String> = [chrome, edge, brave]
+    /// Browsers that answer AppleScript, in the order Settings lists them.
+    static let scripted = [safari, chrome, arc, edge, brave]
     static let maxTabs = 6
+
+    static func name(of id: String) -> String {
+        [chrome: "Chrome", safari: "Safari", firefox: "Firefox", edge: "Microsoft Edge", brave: "Brave", arc: "Arc"][id] ?? id
+    }
 
     // MARK: Capture
 
@@ -26,7 +35,7 @@ enum Places {
             case firefox:
                 // A private window's tabs are not in the session file; what is there belongs to another window.
                 if let app = running.first(where: { $0.bundleIdentifier == firefox }), !isPrivate(app) { snap.tabs += firefoxTabs(allWindows: false) }
-            case chrome, safari: snap.tabs += scriptedTabs(id, allWindows: false)
+            case chrome, safari, edge, brave: snap.tabs += scriptedTabs(id, allWindows: false)
             default: break
             }
         }
@@ -91,12 +100,56 @@ enum Places {
         return AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, false) == noErr
     }
 
+    enum Automation { case allowed, notAsked, denied, notRunning }
+
+    /// Whether this app may control a browser. Asks only when `ask` is set (a button the user pressed).
+    /// Asking waits for the answer, so call that off the main thread.
+    nonisolated static func automation(_ id: String, ask: Bool = false) -> Automation {
+        switch AEDeterminePermissionToAutomateTarget(NSAppleEventDescriptor(bundleIdentifier: id).aeDesc, typeWildCard, typeWildCard, ask) {
+        case 0: return .allowed
+        case -1743: return .denied            // errAEEventNotPermitted
+        case -600: return .notRunning          // procNotFound
+        default: return .notAsked
+        }
+    }
+
+    private static var frontScripts: [String: NSAppleScript] = [:]
+
+    /// The address in a browser's front window, if it may already be read. Nil for private windows.
+    static func frontURL(of app: NSRunningApplication) -> String? {
+        guard let id = app.bundleIdentifier else { return nil }
+        if let title = windowTitle(of: app), privateWindow(title) { return nil }
+        if id == firefox { return firefoxFrontURL() }
+        guard scripted.contains(id), mayScript(id) else { return nil }
+        if frontScripts[id] == nil {
+            let skip = chromium.contains(id) ? "if mode of front window is \"incognito\" then return \"\"" : ""
+            let tab = id == safari ? "current tab" : "active tab"
+            frontScripts[id] = NSAppleScript(source: """
+                tell application id "\(id)"
+                if (count of windows) is 0 then return ""
+                \(skip)
+                return (URL of \(tab) of front window) as text
+                end tell
+                """)
+        }
+        var err: NSDictionary?
+        guard let reply = frontScripts[id]?.executeAndReturnError(&err), err == nil, let url = reply.stringValue, url.hasPrefix("http") else { return nil }
+        return url
+    }
+
+    /// The distraction the app in front is on: the app itself by name, or the site in its front window.
+    static func driftSite(in app: NSRunningApplication, task: String, list: [String]) -> String? {
+        if let hit = distraction(host: nil, app: app.localizedName ?? "", task: task, list: list) { return hit }
+        guard let id = app.bundleIdentifier, id == firefox || scripted.contains(id), let url = frontURL(of: app) else { return nil }
+        return distraction(host: url, app: "", task: task, list: list)
+    }
+
     private static func scriptedTabs(_ id: String, allWindows: Bool) -> [Tab] {
         guard mayScript(id) else { return [] }
         let windows = allWindows ? "windows" : "{front window}"
         let (url, title) = id == safari ? ("URL", "name") : ("URL", "title")
-        // Incognito windows are never read. Only Chrome's windows have a mode.
-        let normal = id == chrome ? "mode of w is not \"incognito\"" : "true"
+        // Incognito windows are never read. Only Chrome's family of windows have a mode.
+        let normal = chromium.contains(id) ? "mode of w is not \"incognito\"" : "true"
         let src = """
             set out to {}
             tell application id "\(id)"
@@ -122,10 +175,7 @@ enum Places {
 
     /// Firefox keeps its open windows in a compressed file that it updates every few seconds.
     static func firefoxTabs(allWindows: Bool) -> [Tab] {
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: firefox).isEmpty,
-              let file = firefoxSession(), let data = try? Data(contentsOf: file), let json = mozLz4(data),
-              let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let windows = root["windows"] as? [[String: Any]], !windows.isEmpty else { return [] }
+        guard let root = firefoxRoot(), let windows = root["windows"] as? [[String: Any]], !windows.isEmpty else { return [] }
         let pick = allWindows ? windows : [windows[min(max((root["selectedWindow"] as? Int ?? 1) - 1, 0), windows.count - 1)]]
         return pick.flatMap { w in
             (w["tabs"] as? [[String: Any]] ?? []).compactMap { t -> Tab? in
@@ -135,6 +185,30 @@ enum Places {
                 return Tab(browser: firefox, title: entries[i]["title"] as? String ?? u, url: u)
             }
         }
+    }
+
+    /// The session file, read again only when Firefox has rewritten it.
+    private static var foxCache: (file: URL, date: Date, root: [String: Any])?
+    private static func firefoxRoot() -> [String: Any]? {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: firefox).isEmpty, let file = firefoxSession() else { return nil }
+        let date = modified(file)
+        if let c = foxCache, c.file == file, c.date == date { return c.root }
+        guard let data = try? Data(contentsOf: file), let json = mozLz4(data),
+              let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return nil }
+        foxCache = (file, date, root)
+        return root
+    }
+
+    /// The address of the tab in front in Firefox's front window.
+    private static func firefoxFrontURL() -> String? {
+        guard let root = firefoxRoot(), let windows = root["windows"] as? [[String: Any]], !windows.isEmpty else { return nil }
+        let w = windows[min(max((root["selectedWindow"] as? Int ?? 1) - 1, 0), windows.count - 1)]
+        let tabs = w["tabs"] as? [[String: Any]] ?? []
+        guard !tabs.isEmpty else { return nil }
+        let t = tabs[min(max((w["selected"] as? Int ?? 1) - 1, 0), tabs.count - 1)]
+        let entries = t["entries"] as? [[String: Any]] ?? []
+        let i = min(max((t["index"] as? Int ?? entries.count) - 1, 0), max(entries.count - 1, 0))
+        return entries.indices.contains(i) ? entries[i]["url"] as? String : nil
     }
 
     private static func firefoxSession() -> URL? {

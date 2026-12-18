@@ -48,7 +48,7 @@ func noOpReason(_ command: String, _ c: TimerCore, now: Date) -> String? {
     }
 }
 
-let hiddenDetails = "Tabs and files are hidden (turn on Share tabs and files with assistants in the menu)"
+let hiddenDetails = "Tabs and files are hidden (turn on Share tabs and files with assistants in Settings, Memory)"
 
 /// Where a task was left, as an assistant may see it. Without sharing: app names and counts, never URLs,
 /// page titles, window titles or file paths.
@@ -70,7 +70,7 @@ func neverList(_ text: String) -> [String] {
 }
 
 /// "https://www.Bank.com:443/login" -> "bank.com". Entries are typed by hand, so be forgiving.
-private func hostOf(_ s: String) -> String {
+func hostOf(_ s: String) -> String {
     var h = s.lowercased().trimmingCharacters(in: .whitespaces)
     if let r = h.range(of: "://") { h = String(h[r.upperBound...]) }
     h = String(h.prefix { $0 != "/" && $0 != "?" && $0 != "#" })

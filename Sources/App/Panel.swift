@@ -99,6 +99,17 @@ final class PillPanel: NSPanel {
 
     override func sendEvent(_ e: NSEvent) {
         switch e.type {
+        case .keyDown:
+            // Tab, or Right arrow at the end of the name, takes the grey completion.
+            if model.setup, e.keyCode == 48 || e.keyCode == 124, e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+               model.completion != nil, let field = firstResponder as? NSTextView, field.string == model.draft,
+               e.keyCode == 48 || (field.selectedRanges.first?.rangeValue.location ?? 0) >= (field.string as NSString).length {
+                model.acceptCompletion()
+                DispatchQueue.main.async { [weak self] in
+                    if let f = self?.firstResponder as? NSTextView { f.setSelectedRange(NSRange(location: (f.string as NSString).length, length: 0)) }
+                }
+                return
+            }
         case .rightMouseDown:
             if !model.setup { onRightClick?(e); return }
         case .leftMouseDown:

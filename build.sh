@@ -43,7 +43,7 @@ cat > "$APP"/Contents/Info.plist <<P
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>In focus mode, Not A Goldfish limits a task to 4 Chrome tabs. It counts tabs and closes new ones past the limit. It does not read pages.</string>
+<key>NSAppleEventsUsageDescription</key><string>Not A Goldfish reads the open tabs of the front browser window to remember where you left a task, to notice drift, and to keep the tab limit in Focus mode. It never reads page content.</string>
 <key>NSMicrophoneUsageDescription</key><string>Not A Goldfish listens only while you hold its shortcut or just after your wake phrase, so you can say a task out loud.</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>local.onetask.app</string>

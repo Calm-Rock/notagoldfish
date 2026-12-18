@@ -8,13 +8,28 @@
     ./build.sh install    # also install to /Applications and launch
 
 - **Start:** click the menu bar icon (or the ring, or press ⌃⌥T), type the task, click a preset. Return uses the highlighted length.
-- **Talk:** hold the right Option key (or ⌃⌥T), say "report for 20 minutes", "five more minutes" or "I'm done", and let go. Needs macOS 26 and microphone access; speech is recognised on the Mac.
+- **Names that match:** while you type, the best matching past task (used often and lately; the start of its name, or its words) shows in grey. Tab or Right arrow takes it, so the same task keeps the same name and its estimates and "where was I" line up.
+- **Talk:** hold the right Option key on its own (or hold ⌃⌥T), say "report for 20 minutes", "five more minutes" or "I'm done", and let go. The microphone opens after 0.35 s; a click, a drag or another key while Option is held cancels it, so Option-dragging files never starts listening. Needs macOS 26 and microphone access; speech is recognised on the Mac.
 - **Any length:** type it after the name (`Write report 35m`, `Review 1h30m`) or use the `min` box.
 - **While running:** the menu bar shows the name and time left. Hover over the ring for the dial: minus, done, plus. Click the time to pause. Drag the ring anywhere.
 - **Time's up:** the dial opens and rings non-stop for 30 s, then for 5 s every minute for 10 minutes, until you pick +5, done or a break.
-- **Focus mode** (on by default, switch in the right-click menu): starting a task gives you 30 s to open what it needs, then locks to the last two apps used in that time. Opening any other app leads straight back. If Chrome is one of them, it is limited to 4 tabs (tabs already open are never closed; macOS asks once for permission to control Chrome). Firefox has no scripting, so it is handled through Accessibility (one permission, looks only at the tab strip): the same 4 tabs, and only the window in use when the lock starts; press ⌘N first for a clean one. Pause, break or done unlocks everything; "Apps for This Task" in the menu swaps an app. Do Not Disturb follows along if the shortcuts "OneTask Quiet On" and "OneTask Quiet Off" are installed (see `scripts/shortcuts.py`).
+- **Focus mode** (off unless you turn it on, in the first run window or Settings): starting a task gives you 30 s to open what it needs, then keeps you to the last apps used in that time (2, 3 or 4; 3 unless changed). Opening any other app leads straight back. Apps on the always allowed list are never hidden: Zoom, Microsoft Teams, Slack, FaceTime, Terminal, iTerm2, Ghostty and Warp to start with, so calls and coding agents stay reachable, plus Finder and System Settings. Pause, break or done unlocks everything; "Apps for This Task" in the menu swaps an app. Do Not Disturb follows along if the shortcuts "OneTask Quiet On" and "OneTask Quiet Off" are installed (see `scripts/shortcuts.py`).
+- **Browser tabs in Focus mode:** a locked task's browser keeps at most 4 tabs (Off, 3, 4, 6 or 8 in Settings). Past the limit it warns ("That's tab 5. Close one?") and closes nothing, or, if you choose, closes the new tab. Tabs already open when the task locks are never closed, and private windows are left alone. Chrome, Microsoft Edge and Brave are followed by tab id; Safari and Arc by count, with the new tab found by where it was added (Safari does not say which of its windows are private). macOS asks once for permission to control each. Firefox has no scripting, so it is handled through Accessibility (looks only at the tab strip), and only the window in use when the lock starts; press ⌘N first for a clean one.
 - **Later:** say "later, check the hosting bill" to park a thought; the list is in the right-click menu (`later.txt` beside the history).
-- **Right-click** the ring or menu bar icon: repeat a recent task, hide the ring, sound, open at login, history, quit.
+- **Right-click** the ring or menu bar icon for actions: start, pause, done, more or less time, a break, Start Again, Where Was I?, the recap, Insights, the Later list, hide the ring, history, Settings and quit.
+
+## First run
+
+The very first launch opens a short window with three steps, Back and Next: name one task (it waits in the task box), choose Focus mode (off by default), and choose Open at login (off by default). The last step explains that the memory features (open files, the last thing you were doing, drift nudges on sites like YouTube) need Accessibility, with a button that opens that pane of System Settings. Nothing is switched on or asked for unless you choose it there, and the app never registers itself as a login item on its own. Existing installs never see this window.
+
+## Settings
+
+**Settings…** in the right-click menu, or ⌘, while one of the app's windows is in front. Every preference lives here:
+
+- **General:** open at login, the alarm sound, the global shortcut (click it and type a new one; Reset goes back to ⌃⌥T), the evening recap on or off and its hour (6 PM unless changed), and the weekly card on Sundays.
+- **Focus:** Focus mode, how many apps it keeps, the always allowed list (add any running app), the browser tab limit and what happens past it.
+- **Memory:** a live health check at the top (Accessibility, permission to control each installed browser, drift nudges, whether any session has been recorded), each with a fix button where there is one. Then reopening tabs and files, sharing them with assistants, the never record list, drift nudges and the distraction list, Forget a task and Clear all memory.
+- **Voice:** hold right Option to talk, and the experimental "Pomo" wake phrase.
 
 ## Memory
 
@@ -30,11 +45,14 @@ The goldfish keeps a small memory of your focus sessions in one file on your Mac
   the task box when your plan is off. Matching is by shared words; Apple's on-device sentence embedding was
   tried and matched the wrong tasks.
 - **Nudge when you drift.** Five minutes in an app the task did not use in its first three minutes, or three on
-  YouTube, Instagram, Reddit and the like, and the ring asks if you are still on it. Nothing is blocked.
-- **Sum up the day.** At 6 PM (or from the menu, or "how did today go?") a card shows what was done, what is
-  open, what was parked and where attention went. Pick one thing to start with tomorrow.
+  a site or app from the distraction list (YouTube, Instagram, Reddit and the like to start with), and the ring
+  asks if you are still on it. Sites match by the address of the front tab (`youtube.com` also covers
+  `m.youtube.com`), apps by their exact name; a task that names the site ("Edit YouTube video") is not drifting.
+  Seeing the address needs permission to control the browser (Firefox's comes from its session file). Nothing is blocked.
+- **Sum up the day.** At 6 PM, or the hour set in Settings (or from the menu, or "how did today go?"), a card shows
+  what was done, what is open, what was parked and where attention went. Pick one thing to start with tomorrow.
 
-All of it can be switched off under Memory in the menu.
+All of it can be switched off in Settings, Memory.
 
 ## Insights
 
@@ -48,7 +66,7 @@ All of it can be switched off under Memory in the menu.
 6. **Keeps coming back:** tasks worked on across days since they were last finished, with a Start button.
 7. **Switching:** new tasks started before the last one ended.
 8. **Parked thoughts:** how many later became tasks.
-9. **The week:** on Sunday evening the recap card covers the week, with one suggestion. **Copy summary** puts it on the clipboard.
+9. **The week:** on Sunday evening the recap card covers the week, with one suggestion (switch it off in Settings, General). **Copy summary** puts it on the clipboard.
 
 The numbers live in `Sources/Core/Insights.swift` and are covered by the tests.
 
@@ -65,7 +83,7 @@ For other clients, use the same path as the `command` of a stdio server. Tools: 
 - **Token.** On first launch the app writes a random token (32 hex characters) to the file `token` in its data folder, readable only by you. The server reads it and sends it with every command (`t=<token>`), which is how the app tells an assistant you set up from a link on a web page. See Links below.
 - **No silent switching.** `start_task` will not replace a task that is running or paused: it returns an error naming the task and its time left. It replaces only when called with `replace=true`, which an assistant should pass only when you asked to switch.
 - **Honest answers.** A command that would change nothing (finishing, pausing, cancelling or changing the time with no timer on, resuming when nothing is paused) comes back as an error with the reason, not as a normal status. `park_thought` is confirmed against `later.txt`.
-- **What is shared.** An assistant always gets the timer, task names, minutes, how sessions ended, parked notes, and the names of apps and sites you drifted to. For where a task was left it gets app names and how many tabs and files were open. URLs, page titles, window titles and file paths are given out only if you turn on **Memory > Share tabs and files with assistants** in the menu (off by default; defaults key `shareDetailsWithAssistants`). With it off, `where_was_i` and `history` say that tabs and files are hidden.
+- **What is shared.** An assistant always gets the timer, task names, minutes, how sessions ended, parked notes, and the names of apps and sites you drifted to. For where a task was left it gets app names and how many tabs and files were open. URLs, page titles, window titles and file paths are given out only if you turn on **Share tabs and files with assistants** in Settings, Memory (off by default; defaults key `shareDetailsWithAssistants`). With it off, `where_was_i` and `history` say that tabs and files are hidden.
 
 The app writes the timer, and that setting, to `state.json` in its data folder so the server can read them. For testing, `ONETASK_SUITE` picks a test profile and `GOLDFISH_APP` sends commands to a given copy of the app.
 
@@ -79,11 +97,11 @@ Any app or web page can open a `onetask://` link, so a link acts on its own only
 
 ## Privacy
 
-- **What it reads.** The app in front, all the time a task runs. With Accessibility allowed: window titles and the document open in a window. Tab titles and URLs from Chrome and Safari (with Automation allowed) and from Firefox (its own session file). It reads these when a task stops or pauses, to reopen them later, and it checks the front window's title for a distracting site. It does not read pages, keystrokes or the screen.
+- **What it reads.** The app in front, all the time a task runs. With Accessibility allowed: window titles and the document open in a window. Tab titles and URLs from Chrome, Safari, Edge and Brave (with Automation allowed) and from Firefox (its own session file). It reads these when a task stops or pauses, to reopen them later, and during a task it checks the front tab's address against the distraction list. It does not read pages, keystrokes or the screen.
 - **Where it lives.** In `~/Library/Application Support/OneTask`, as plain files on this Mac: `memory.json` (sessions and where they were left), one rolling backup `memory.bak.json`, `later.txt`, `history.csv`, `state.json` and `token`. If `memory.json` ever cannot be read it is copied to `memory-unreadable-<date>.json` before anything is written, and the backup is used.
 - **What leaves the Mac.** Nothing. The app makes no network connections. The one way out is an assistant you connect through the MCP server, which sees what is listed under "What is shared" above.
-- **Never recorded.** Chrome incognito windows and Firefox private windows (Safari does not say which of its windows are private, so list the sites instead). Anything on the list under **Memory > Never Record…**: sites such as `bank.com` (subdomains included) and apps by name, comma separated. What you say is not written anywhere (set the defaults key `debugVoiceLog` to keep the last 50 sentences in `heard.txt` for tracing misreads).
-- **Forgetting.** **Memory > Forget a Task** removes every session of one task, with where it was left and its estimates, from the memory, the backup, Start Again and the history log. **Memory > Clear All Memory…** removes all sessions, the Later list, the history log and the backups. Both ask first, and neither can be undone.
+- **Never recorded.** Chrome incognito windows and Firefox private windows (Safari does not say which of its windows are private, so list the sites instead). Anything on the **Never record** list in Settings, Memory: sites such as `bank.com` (subdomains included) and apps by name. What you say is not written anywhere (set the defaults key `debugVoiceLog` to keep the last 50 sentences in `heard.txt` for tracing misreads).
+- **Forgetting.** **Forget a task** in Settings, Memory removes every session of one task, with where it was left and its estimates, from the memory, the backup, Start Again and the history log. **Clear All Memory…** next to it removes all sessions, the Later list, the history log and the backups. Both ask first, and neither can be undone.
 
 ## Siri
 
@@ -92,7 +110,7 @@ Any app or web page can open a `onetask://` link, so a link acts on its own only
 After **One Task** you can say anything natural: "I want to spend 20 minutes on the report", "give me ten more minutes", "I'm done with this one", "take a break". `Sources/Core/Interpreter.swift` handles this with rules. If Apple Intelligence is on (macOS 26), Apple's on-device model helps with new tasks, falling back to the rules.
 **Pomo** starts hands-free listening. It ends after a short silence, longer while the sentence has no length yet. "Stop" pauses; "done" finishes. "Start LinkedIn task" without a length uses the last one.
 
-For a wake phrase, add one under System Settings > Accessibility > Vocal Shortcuts with the action Siri Request, "Run Pomo". macOS 26.3 hears the phrase but refuses its own request to Siri (missing entitlement), so the app follows the system log message for a heard phrase and starts listening itself (`WakePhrase.swift`). Any Vocal Shortcut phrase triggers it, and a macOS update could change that message. Apple's listener can also lose the microphone when an audio device disconnects; the app notices within about 45 seconds and restarts it (`AXVisualSupportAgent`).
+For a wake phrase (experimental: turn on **"Pomo" wake phrase** in Settings, Voice; off for new installs, and while it is off the app does not read the system log at all), add one under System Settings > Accessibility > Vocal Shortcuts with the action Siri Request, "Run Pomo". macOS 26.3 hears the phrase but refuses its own request to Siri (missing entitlement), so the app follows the system log message for a heard phrase and starts listening itself (`WakePhrase.swift`). Any Vocal Shortcut phrase triggers it, and a macOS update could change that message. Apple's listener can also lose the microphone when an audio device disconnects; the app notices within about 45 seconds and restarts it (`AXVisualSupportAgent`).
 Each asks once for permission to open the app. They use `onetask://start?task=...`, `done`, `pause`, `resume`, `more` and `break`.
 
 Breaks are 5 min, 10 after 45+ min of focus, 15 after 80+ min or every fourth session.
@@ -101,7 +119,7 @@ Focus blocks of a minute or more are logged to `~/Library/Application Support/On
 The app was first called OneTask. Its identifier, executable, data folder and `onetask://` links keep that name, so permissions and history survive the rename.
 
 Code: `Sources/Core` is the pure timer logic (tested by `Tests/main.swift`), `Sources/App` is the UI.
-For manual testing, set `ONETASK_SUITE=name` to isolate data and pass `--start "Task" <seconds>` or `--setup`.
+For manual testing, set `ONETASK_SUITE=name` to isolate data and pass `--start "Task" <seconds>`, `--setup`, `--settings` or `--welcome`.
 
 ## Also here
 

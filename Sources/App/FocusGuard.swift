@@ -1,15 +1,18 @@
 import AppKit
 
-/// Focus mode: 30 seconds to open what the task needs, then only those apps (two at most) can be used until it ends.
+/// Focus mode: 30 seconds to open what the task needs, then only those apps (2 to 4, set in Settings) can be used until it ends.
 /// Nothing the user had open is ever closed. Other apps are hidden, and opening one leads straight back to the task.
 @MainActor
 final class FocusGuard {
     private struct Saved: Codable { var task: String, allowed: [String], hidden: Set<String>, locked: Bool }
 
-    static let settling: TimeInterval = 30, mostApps = 2
-    /// Never blocked: needed to answer a system question, take a call or dictate.
-    private static let exempt: Set<String> = ["com.apple.finder", "com.apple.systempreferences", "com.apple.FaceTime", "us.zoom.xos", "com.electron.wispr-flow"]
-    nonisolated static let browser = "com.google.Chrome"
+    static let settling: TimeInterval = 30
+    /// How many apps a locked task keeps.
+    var mostApps: Int { focusApps(model.defaults.object(forKey: "focusApps") as? Int) }
+    /// Never blocked: needed to answer a system question, take a call or reach a coding agent. The list is in Settings.
+    private var exempt: Set<String> { systemAllowed.union(model.defaults.stringArray(forKey: "alwaysAllowed") ?? defaultAlwaysAllowed) }
+    private var tabMost: Int { tabLimit(model.defaults.object(forKey: "tabLimit") as? Int) }
+    private var closesTabs: Bool { model.defaults.string(forKey: "tabOverLimit") == TabOverflow.close.rawValue }
 
     private let model: Model
     private let tell: (String) -> Void
@@ -20,7 +23,10 @@ final class FocusGuard {
     private var used: [String] = []       // apps used while settling, latest last
     private var current: String?          // the allowed app used last
     private var lastTold = Date.distantPast
-    private var tabs = TabLimit(), tabTimer: Timer?
+    private var tabTimer: Timer?
+    private var asked: Set<String> = [], scriptable: Set<String> = []     // browsers asked about, and those that may be controlled
+    private var byID: [String: TabLimit] = [:], byCount: [String: CountLimit] = [:]
+    private var lastLists: [String: [String: [String]]] = [:]             // browser: window: addresses, in tab order
     private var foxTabs = TabLimit(), fox = FirefoxTabs(), foxTimer: Timer?, foxAsked = false
 
     var enabled: Bool {
@@ -61,11 +67,11 @@ final class FocusGuard {
         let mine = turn
         // After the dial has shown the new task.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) { [weak self] in
-            if let self, self.turn == mine { self.tell("Open the \(Self.mostApps) apps you need. Locking in \(Int(Self.settling - 4)) seconds.") }
+            if let self, self.turn == mine { self.tell("Open the \(self.mostApps) apps you need. Locking in \(Int(Self.settling - 4)) seconds.") }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.settling) { [weak self] in
             guard let self, self.turn == mine else { return }
-            self.saved?.allowed = Array(self.used.suffix(Self.mostApps))
+            self.saved?.allowed = Array(self.used.suffix(self.mostApps))
             self.lock()
             let names = self.allowed.compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.localizedName }
             self.tell("Locked: \(names.isEmpty ? "everything" : names.joined(separator: " + ")) until you finish.")
@@ -104,7 +110,7 @@ final class FocusGuard {
     }
 
     private func isApp(_ app: NSRunningApplication) -> Bool {
-        app.activationPolicy == .regular && app != .current && app.bundleIdentifier.map { !Self.exempt.contains($0) } == true
+        app.activationPolicy == .regular && app != .current && app.bundleIdentifier.map { !exempt.contains($0) } == true
     }
     private func guards(_ app: NSRunningApplication) -> Bool { isApp(app) && testOnly?.contains(app.bundleIdentifier!) ?? true }
 
@@ -152,78 +158,107 @@ final class FocusGuard {
         if let target { NSWorkspace.shared.openApplication(at: target, configuration: .init()) }
     }
 
-    /// From the menu: a wrong pick can be swapped, but never more than two at once.
+    /// From the menu: a wrong pick can be swapped, but never more than the setting allows at once.
     func toggle(_ app: NSRunningApplication) {
         guard locked, let id = app.bundleIdentifier else { return }
         if allowed.contains(id) { saved?.allowed.removeAll { $0 == id }; if current == id { current = allowed.last }; saved?.hidden.insert(id); hide(app) }
-        else if allowed.count < Self.mostApps {
+        else if allowed.count < mostApps {
             saved?.allowed.append(id); saved?.hidden.remove(id); app.unhide(); current = id; goBack(from: app)
         }
         watchTabs()
     }
     var choices: [NSRunningApplication] { NSWorkspace.shared.runningApplications.filter(isApp).sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") } }
 
-    // MARK: Chrome tabs
+    // MARK: Browser tabs
 
-    private func stopTabs() { stopChrome(); foxTimer?.invalidate(); foxTimer = nil; foxTabs = TabLimit(); fox = FirefoxTabs(); foxAsked = false }
-    private func stopChrome() { tabTimer?.invalidate(); tabTimer = nil; tabs = TabLimit() }
+    private func stopTabs() {
+        tabTimer?.invalidate(); tabTimer = nil
+        asked = []; scriptable = []; byID = [:]; byCount = [:]; lastLists = [:]
+        stopFirefox()
+    }
+    private func stopFirefox() { foxTimer?.invalidate(); foxTimer = nil; foxTabs = TabLimit(); fox = FirefoxTabs(); foxAsked = false }
 
+    /// Limits the tabs of every allowed browser, unless the limit is off in Settings.
     private func watchTabs() {
-        watchChrome()
-        guard locked, allowed.contains(FirefoxTabs.id) else { foxTimer?.invalidate(); foxTimer = nil; foxTabs = TabLimit(); fox = FirefoxTabs(); return }
+        guard locked, tabMost > 0 else { stopTabs(); return }
+        for id in allowed where Places.scripted.contains(id) && !asked.contains(id) {
+            asked.insert(id)
+            // macOS asks the user once whether the app may control the browser. Asked off the main thread, as it waits for the answer.
+            let mine = turn, name = Places.name(of: id)
+            DispatchQueue.global().async {
+                let target = NSAppleEventDescriptor(bundleIdentifier: id)
+                let status = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
+                DispatchQueue.main.async {
+                    guard self.turn == mine, self.locked else { return }
+                    if status == noErr { self.scriptable.insert(id); self.checkTabs(id) }
+                    else if status == -600 { self.asked.remove(id) }        // not running: asked once it is in front
+                    else { self.tell("Can't limit \(name) tabs until you allow it in Privacy, Automation.") }
+                }
+            }
+        }
+        if tabTimer == nil {
+            tabTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFront() } }
+        }
+        guard allowed.contains(FirefoxTabs.id) else { stopFirefox(); return }
         guard foxTimer == nil else { return }
         foxTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkFirefox() } }
     }
 
-    private func checkFirefox() {
-        guard locked, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == FirefoxTabs.id else { return }
-        guard FirefoxTabs.allowed else {        // starts working by itself once allowed
-            if !foxAsked { foxAsked = true; FirefoxTabs.ask(); tell("Turn on Not A Goldfish under Accessibility to limit Firefox tabs.") }
-            return
-        }
-        guard let ids = fox.list(strayed: { tell("That window is locked. You're on: \(model.core.task)") }) else { return }
-        let extra = foxTabs.extra(in: ids)
-        guard let last = extra.last else { return }
-        fox.close(last)         // one at a time, the next check takes the rest
-        tell("\(TabLimit.most) tabs is the limit. Close one first.")
+    private func checkFront() {
+        guard locked, tabMost > 0, let id = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, allowed.contains(id) else { return }
+        if scriptable.contains(id) { checkTabs(id) } else if Places.scripted.contains(id), !asked.contains(id) { watchTabs() }
     }
 
-    private func watchChrome() {
-        guard locked, allowed.contains(Self.browser) else { stopChrome(); return }
-        guard tabTimer == nil else { return }
-        // macOS asks the user once whether the app may control Chrome. Asked off the main thread, as it waits for the answer.
-        let mine = turn
-        DispatchQueue.global().async {
-            let target = NSAppleEventDescriptor(bundleIdentifier: Self.browser)
-            let ok = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true) == noErr
-            DispatchQueue.main.async {
-                guard self.turn == mine, self.locked, self.tabTimer == nil else { return }
-                guard ok else { self.tell("Can't limit Chrome tabs until you allow it in Privacy, Automation."); return }
-                self.checkTabs()
-                self.tabTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkTabs() } }
-            }
-        }
+    private func checkTabs(_ id: String) {
+        guard locked, !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
+        if Places.chromium.contains(id) { checkByID(id) } else { checkByCount(id) }
     }
 
-    private lazy var listTabs = NSAppleScript(source: "tell application id \"\(Self.browser)\" to get id of tabs of windows")
-
-    private func checkTabs() {
-        guard locked, !NSRunningApplication.runningApplications(withBundleIdentifier: Self.browser).isEmpty else { return }
-        guard tabs.accepted == nil || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.browser else { return }
+    private var scripts: [String: NSAppleScript] = [:]
+    private func run(_ key: String, _ source: String) -> NSAppleEventDescriptor? {
+        if scripts[key] == nil { scripts[key] = NSAppleScript(source: source) }
         var error: NSDictionary?
-        guard let reply = listTabs?.executeAndReturnError(&error), error == nil else { return }
-        func flat(_ d: NSAppleEventDescriptor) -> [String] {
-            d.descriptorType == typeAEList ? (0..<d.numberOfItems).flatMap { d.atIndex($0 + 1).map(flat) ?? [] } : d.stringValue.map { [$0] } ?? []
-        }
-        let ids = flat(reply).filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) }.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }
-        let extra = tabs.extra(in: ids)
-        guard !extra.isEmpty else { return }
-        for id in extra {
+        guard let reply = scripts[key]?.executeAndReturnError(&error), error == nil else { return nil }
+        return reply
+    }
+    private static func strings(_ d: NSAppleEventDescriptor) -> [String] {
+        d.descriptorType == typeAEList ? (0..<d.numberOfItems).flatMap { d.atIndex($0 + 1).map(strings) ?? [] } : d.stringValue.map { [$0] } ?? []
+    }
+
+    /// Chrome, Edge and Brave number their tabs. Private windows are skipped.
+    private func checkByID(_ id: String) {
+        guard byID[id] == nil || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id else { return }
+        let list = """
+            set out to {}
+            tell application id "\(id)"
+            repeat with w in windows
+            set m to "normal"
+            try
+            set m to (mode of w as text)
+            end try
+            if m is not "incognito" then
+            repeat with t in tabs of w
+            set end of out to (id of t as text)
+            end repeat
+            end if
+            end repeat
+            end tell
+            return out
+            """
+        guard let reply = run("list " + id, list) else { return }
+        let ids = Self.strings(reply).filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) }.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }
+        var limit = byID[id] ?? TabLimit(most: tabMost)
+        limit.most = tabMost
+        let over = closesTabs ? limit.extra(in: ids) : limit.unwarned(in: ids)
+        byID[id] = limit
+        guard !over.isEmpty else { return }
+        guard closesTabs else { tell(overLimitText(ids.count)); return }
+        for tab in over {
             NSAppleScript(source: """
-                tell application id "\(Self.browser)"
+                tell application id "\(id)"
                 repeat with w in windows
                 repeat with t in tabs of w
-                if (id of t as text) is "\(id)" then
+                if (id of t as text) is "\(tab)" then
                 close t
                 return
                 end if
@@ -232,7 +267,82 @@ final class FocusGuard {
                 end tell
                 """)?.executeAndReturnError(nil)
         }
-        tell("\(TabLimit.most) tabs is the limit. Close one first.")
+        tell("\(tabMost) tabs is the limit. Close one first.")
+    }
+
+    /// Safari and Arc tabs have no number, so their count is followed, and a new tab is found by where it was added.
+    /// Arc's private windows are skipped; Safari does not say which of its windows are private.
+    private func checkByCount(_ id: String) {
+        guard byCount[id] == nil || NSWorkspace.shared.frontmostApplication?.bundleIdentifier == id else { return }
+        let normal = id == Places.arc ? "set p to false\ntry\nset p to incognito of w\nend try\nif p is not true then" : "if true then"
+        let list = """
+            set out to {}
+            tell application id "\(id)"
+            repeat with w in windows
+            try
+            set wid to (id of w as text)
+            \(normal)
+            repeat with t in tabs of w
+            set u to URL of t
+            if u is missing value then set u to ""
+            set end of out to wid & (ASCII character 9) & (u as text)
+            end repeat
+            end if
+            end try
+            end repeat
+            end tell
+            return out
+            """
+        guard let reply = run("count " + id, list) else { return }
+        var lists: [String: [String]] = [:]
+        for line in Self.strings(reply) {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2 { lists[parts[0], default: []].append(parts[1]) }
+        }
+        let n = lists.values.reduce(0) { $0 + $1.count }
+        var limit = byCount[id] ?? CountLimit(most: tabMost)
+        limit.most = tabMost
+        let grew = limit.opened(n)
+        byCount[id] = limit
+        let before = lastLists[id] ?? [:]
+        lastLists[id] = lists
+        guard grew else { return }
+        let added = lists.lazy.compactMap { w in insertedIndex(old: before[w.key] ?? [], new: w.value).map { (window: w.key, index: $0) } }.first
+        if closesTabs, let added, closeTab(id, window: added.window, number: added.index + 1) {
+            lastLists[id]?[added.window]?.remove(at: added.index)
+            tell("\(tabMost) tabs is the limit. Close one first.")
+        } else {
+            tell(overLimitText(n))
+        }
+    }
+
+    private func closeTab(_ id: String, window: String, number: Int) -> Bool {
+        var error: NSDictionary?
+        NSAppleScript(source: """
+            tell application id "\(id)"
+            repeat with w in windows
+            if (id of w as text) is "\(window.replacingOccurrences(of: "\"", with: ""))" then
+            close tab \(number) of w
+            return
+            end if
+            end repeat
+            end tell
+            """)?.executeAndReturnError(&error)
+        return error == nil
+    }
+
+    private func checkFirefox() {
+        guard locked, tabMost > 0, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == FirefoxTabs.id else { return }
+        guard FirefoxTabs.allowed else {        // starts working by itself once allowed; never asks by itself
+            if !foxAsked { foxAsked = true; tell("Allow Accessibility (Settings, Memory) to limit Firefox tabs.") }
+            return
+        }
+        guard let ids = fox.list(strayed: { tell("That window is locked. You're on: \(model.core.task)") }) else { return }
+        foxTabs.most = tabMost
+        let over = closesTabs ? foxTabs.extra(in: ids) : foxTabs.unwarned(in: ids)
+        guard let last = over.last else { return }
+        if closesTabs { fox.close(last); tell("\(tabMost) tabs is the limit. Close one first.") }     // one at a time, the next check takes the rest
+        else { tell(overLimitText(ids.count)) }
     }
 
     /// macOS lets only a shortcut switch Do Not Disturb. Does nothing if the two shortcuts are not installed.

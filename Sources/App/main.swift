@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let listener = Listener(), wakePhrase = WakePhrase()
     private var pressTurn = 0, pressed = false, talking = false
     private var optionDown = false, optionTurn = 0, keysAtPress: UInt32 = 0
+    private var optionSpoiled = false, optionTalking = false     // a click or another key came first; talking began from right Option
+    private var prefs: Prefs!
+    private var settingsWindow: SettingsWindow?, welcomeWindow: WelcomeWindow?
     private var lastWord = Date(), handsFree = false
     private var lastFront: NSRunningApplication?
     private var focus: FocusGuard!
@@ -27,7 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let defaults = testSuite.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+        let firstRun = testSuite == nil && !defaults.bool(forKey: "launchedBefore")
+        if testSuite == nil {
+            for (key, on) in firstLaunchDefaults(launchedBefore: !firstRun) where defaults.object(forKey: key) == nil { defaults.set(on, forKey: key) }
+        }
         model = Model(defaults: defaults)
+        prefs = Prefs(defaults, model: model)
         _ = token
         // What was said is kept only when asked for (defaults key debugVoiceLog). An older log goes.
         if !defaults.bool(forKey: "debugVoiceLog") { try? FileManager.default.removeItem(at: Model.dataDir.appendingPathComponent("heard.txt")) }
@@ -48,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerHotKey()
         listener.prepare()
         watchOptionKey()
-        if testSuite == nil { wakePhrase.watch { [weak self] in MainActor.assumeIsolated { self?.listenHandsFree() } } }
+        watchWakePhrase()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.panel.keepOnScreen() }
         }
@@ -72,12 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         laterBefore = model.later.count
-        // Ask once, up front, rather than in the middle of the first locked task.
-        if testSuite == nil, focus.enabled, !FirefoxTabs.allowed, !defaults.bool(forKey: "askedAccessibility"),
-           NSWorkspace.shared.urlForApplication(withBundleIdentifier: FirefoxTabs.id) != nil {
-            defaults.set(true, forKey: "askedAccessibility")
-            FirefoxTabs.ask()
-        }
+        prefs.changed = { [weak self] key in self?.settingChanged(key) }
+        prefs.recentTasks = { [weak self] in self?.companion.recentTasks ?? [] }
+        prefs.hasSessions = { [weak self] in self?.companion.hasSessions ?? false }
+        prefs.forget = { [weak self] task in self?.forget(task) }
+        prefs.clearAll = { [weak self] in self?.clearAllMemory() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { if let app, app != .current { self?.lastFront = app; self?.focus.activated(app); self?.companion.activated(app) } }
@@ -90,12 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { self?.model.refreshToday(); self?.offerTomorrow() }
         }
 
-        if testSuite == nil, !defaults.bool(forKey: "launchedBefore") {
-            defaults.set(true, forKey: "launchedBefore")
-            try? SMAppService.mainApp.register()
-        } else if testSuite == nil, !defaults.bool(forKey: "loginOff"), SMAppService.mainApp.status != .enabled {
-            try? SMAppService.mainApp.register()       // the app was renamed or moved: keep opening at login
-        }
+        // Opening at login is only ever switched on by the user, in the first run window or in Settings.
+        if firstRun { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showWelcome() } }
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--start"), args.count > i + 2, let s = Double(args[i + 2]) {
             model.start(task: args[i + 1], minutes: max(1, Int(s / 60)), seconds: s)
@@ -124,6 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if args.contains("--later") { showLater(model.later, task: model.core.task) }
         if args.contains("--weekly") { showWeekly(companion.insightsNow()) }
         if args.contains("--insights") { showInsights() }
+        if args.contains("--settings") { showSettings() }
+        if args.contains("--welcome") { showWelcome() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.offerTomorrow() }
     }
 
@@ -241,20 +246,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         card?.close()
     }
 
-    /// The never record list, comma separated. Simple on purpose for now.
-    private func editNeverRecord() {
-        let a = NSAlert()
-        a.messageText = "Never Record"
-        a.informativeText = "Sites and apps that are never stored from now on, separated by commas. A site also covers its subdomains. For example: bank.com, Messages, 1Password"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.stringValue = (model.defaults.stringArray(forKey: "neverRecord") ?? []).joined(separator: ", ")
-        field.placeholderString = "bank.com, Messages"
-        a.accessoryView = field
-        a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = field
+    // MARK: Settings and the first run
+
+    @objc private func openSettings() { showSettings() }
+
+    private func showSettings() {
+        if settingsWindow == nil { settingsWindow = SettingsWindow(prefs) }
+        prefs.refresh()
         NSApp.activate()
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        model.defaults.set(neverList(field.stringValue), forKey: "neverRecord")
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Three steps, once. Closing it early keeps everything off.
+    private func showWelcome() {
+        guard welcomeWindow == nil else { welcomeWindow?.makeKeyAndOrderFront(nil); return }
+        let w = WelcomeWindow(prefs) { [weak self] task, login in
+            guard let self else { return }
+            if login {
+                do { try SMAppService.mainApp.register(); self.model.defaults.set(false, forKey: "loginOff") }
+                catch { SMAppService.openSystemSettingsLoginItems() }
+            }
+            self.welcomeWindow?.close()
+            if !task.isEmpty, self.model.core.phase == .idle {
+                self.model.draft = task
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.panel.open(under: self.ringHidden ? self.underIcon : nil) }
+            }
+        }
+        w.onClose = { [weak self] in
+            self?.model.defaults.set(true, forKey: "launchedBefore")
+            self?.welcomeWindow = nil
+        }
+        welcomeWindow = w
+        NSApp.activate()
+        w.makeKeyAndOrderFront(nil)
+    }
+
+    /// A setting changed in Settings or the first run window.
+    private func settingChanged(_ key: String) {
+        switch key {
+        case "hotKey": applyHotKey()
+        case "wakePhrase": watchWakePhrase()
+        case "shareDetailsWithAssistants": writeState()
+        case "focusMode", "focusApps", "alwaysAllowed":
+            focus.update(front: NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 } ?? lastFront)
+        default: break
+        }
+    }
+
+    /// The "Pomo" phrase is experimental: while it is off, the system log is not read at all.
+    private func watchWakePhrase() {
+        guard testSuite == nil, prefs.wakePhrase else { wakePhrase.stop(); return }
+        wakePhrase.watch { [weak self] in MainActor.assumeIsolated { self?.listenHandsFree() } }
     }
 
     private static var today: String { DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none) }
@@ -469,27 +511,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let rightOption: UInt = 0x40        // device bit inside modifierFlags
     private static var keysTyped: UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }
 
-    /// Watching modifier keys needs no permission, unlike watching ordinary typing.
+    /// Held this long, on its own, before the microphone opens.
+    private static let optionHold: TimeInterval = 0.35
+
+    /// Watching modifier keys and clicks needs no permission, unlike watching ordinary typing.
     private func watchOptionKey() {
         guard testSuite == nil else { return }
         NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] e in MainActor.assumeIsolated { self?.flagsChanged(e) } }
         NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] e in MainActor.assumeIsolated { self?.flagsChanged(e) }; return e }
+        // Option while dragging copies files, and Option with a key types a character: neither is a request to talk.
+        // Clicks anywhere can be watched freely. Keys in other apps cannot without Accessibility, so those are counted instead (keysTyped).
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in MainActor.assumeIsolated { self?.optionInterrupted() } }
+        NSEvent.addLocalMonitorForEvents(matching: clicks.union(.keyDown)) { [weak self] e in MainActor.assumeIsolated { self?.optionInterrupted() }; return e }
+    }
+
+    /// A click or a key while right Option is held: no talking this time, and a start already under way is dropped unheard.
+    private func optionInterrupted() {
+        guard optionDown, !optionSpoiled else { return }
+        optionSpoiled = true
+        optionTurn += 1
+        if talking, optionTalking { abortTalking() }
     }
 
     private func flagsChanged(_ e: NSEvent) {
         let held = e.modifierFlags.intersection([.option, .command, .control, .shift, .function])
-        let alone = held == .option && e.modifierFlags.rawValue & Self.rightOption != 0
+        let right = held.contains(.option) && e.modifierFlags.rawValue & Self.rightOption != 0
+        let alone = held == .option && right
+        if !right { optionSpoiled = false }         // let go: the next hold starts fresh
+        else if !alone { optionInterrupted() }      // another modifier joined it
         guard alone != optionDown else { return }
         optionDown = alone
         optionTurn += 1
-        guard alone else { if talking, !pressed { stopTalking() }; return }
+        guard alone else { if talking, optionTalking, !pressed { stopTalking() }; return }
+        // Off in Settings, or a mouse button was already down (a drag that picked up Option on the way).
+        guard prefs.rightOption, !optionSpoiled, NSEvent.pressedMouseButtons == 0 else { optionSpoiled = true; return }
         let turn = optionTurn
         keysAtPress = Self.keysTyped
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.optionHold) { [weak self] in
             // Option plus a letter types a special character. That is not a request to talk.
-            guard let self, self.optionTurn == turn, !self.talking, Self.keysTyped == self.keysAtPress else { return }
+            guard let self, self.optionTurn == turn, !self.optionSpoiled, !self.talking, NSEvent.pressedMouseButtons == 0,
+                  Self.keysTyped == self.keysAtPress else { return }
             self.pressTurn += 1
             self.startTalking()
+            guard self.talking else { return }
+            self.optionTalking = true
+            // A key typed in another app while still holding Option: drop what was heard.
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] t in
+                MainActor.assumeIsolated {
+                    guard let self, self.optionTalking, self.optionTurn == turn else { t.invalidate(); return }
+                    if Self.keysTyped != self.keysAtPress { t.invalidate(); self.optionInterrupted() }
+                }
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             if let self, self.optionTurn == turn, self.talking { self.stopTalking() }
@@ -528,9 +601,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch { explain(error as? Listener.Problem ?? .unavailable("Speech recognition didn't start")) }
     }
 
+    /// Drops what was being heard, without acting on it.
+    private func abortTalking() {
+        listener.cancel()
+        talking = false; optionTalking = false; handsFree = false
+        model.talkLive = false
+        model.talk = nil
+    }
+
     private func stopTalking() {
         guard talking, model.talkLive else { return }      // already wrapping up
         model.talkLive = false
+        optionTalking = false
         listener.stop { [weak self] text in
             guard let self else { return }
             self.talking = false
@@ -653,55 +735,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             submenu(menu, "Later (\(later.count))", sub)
         }
         menu.addItem(.separator())
-        item(menu, "Focus Mode", on: focus.enabled) { [weak self] in self?.focus.enabled.toggle() }
         if focus.locked {
             let sub = NSMenu()
             for app in focus.choices {
                 let isOn = focus.allowed.contains(app.bundleIdentifier ?? "")
                 item(sub, app.localizedName ?? "App", on: isOn) { [weak self] in self?.focus.toggle(app) }
-                if !isOn, focus.allowed.count >= FocusGuard.mostApps { sub.items.last?.action = nil }     // untick one first
+                if !isOn, focus.allowed.count >= focus.mostApps { sub.items.last?.action = nil }     // untick one first
             }
             submenu(menu, "Apps for This Task", sub)
         }
-        let mem = NSMenu()
-        item(mem, "Reopen Tabs and Files", on: m.defaults.object(forKey: "reopen") as? Bool ?? true) {
-            m.defaults.set(!(m.defaults.object(forKey: "reopen") as? Bool ?? true), forKey: "reopen")
-        }
-        item(mem, "Drift Check", on: companion.driftCheck) { [weak self] in self?.companion.driftCheck.toggle() }
-        item(mem, "Evening Recap at 6 PM (Week on Sundays)", on: companion.recapHour != nil) { [weak self] in
-            guard let c = self?.companion else { return }
-            c.recapHour = c.recapHour == nil ? 18 : nil
-        }
-        // Off: the MCP server gives assistants app names and counts only, never URLs, page titles or file paths.
-        item(mem, "Share tabs and files with assistants", on: m.defaults.bool(forKey: Self.shareKey)) { [weak self] in
-            m.defaults.set(!m.defaults.bool(forKey: Self.shareKey), forKey: Self.shareKey)
-            self?.writeState()
-        }
-        mem.addItem(.separator())
-        item(mem, "Never Record…") { [weak self] in self?.editNeverRecord() }
-        let names = companion.recentTasks
-        if !names.isEmpty {
-            let sub = NSMenu()
-            for name in names { item(sub, name) { [weak self] in self?.forget(name) } }
-            submenu(mem, "Forget a Task", sub)
-        }
-        item(mem, "Clear All Memory…") { [weak self] in self?.clearAllMemory() }
-        submenu(menu, "Memory", mem)
         item(menu, ringHidden ? "Show Floating Ring" : "Hide Floating Ring") { [weak self] in self?.ringHidden.toggle() }
-        let sounds = NSMenu()
-        for s in Model.sounds + ["None"] { item(sounds, s, on: s == m.soundName) { m.soundName = s } }
-        submenu(menu, "Alarm Sound", sounds)
-        item(menu, "Open at Login", on: SMAppService.mainApp.status == .enabled) {
-            do {
-                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister(); m.defaults.set(true, forKey: "loginOff") }
-                else { try SMAppService.mainApp.register(); m.defaults.set(false, forKey: "loginOff") }
-            } catch { SMAppService.openSystemSettingsLoginItems() }
-        }
         if FileManager.default.fileExists(atPath: Model.historyURL.path) {
             item(menu, "Open History") { NSWorkspace.shared.open(Model.historyURL) }
         }
         menu.addItem(.separator())
-        let tip = NSMenuItem(title: "Hold right ⌥ to talk, ⌃⌥T to type", action: nil, keyEquivalent: ""); tip.isEnabled = false
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+        let key = prefs.hotKey.label
+        let tip = NSMenuItem(title: prefs.rightOption ? "Hold right ⌥ to talk, \(key) to type" : "Tap \(key) to type, hold it to talk", action: nil, keyEquivalent: "")
+        tip.isEnabled = false
         menu.addItem(tip)
         item(menu, "Quit Not A Goldfish") { NSApp.terminate(nil) }
     }
@@ -726,8 +779,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        // The app menu: ⌘, opens Settings and ⌘W closes a window, whenever one of this app's windows is in front.
+        let appMenu = NSMenu(title: "Not A Goldfish"), appItem = NSMenuItem()
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appItem.submenu = appMenu
         let main = NSMenu(), holder = NSMenuItem()
-        main.addItem(NSMenuItem()); holder.submenu = edit; main.addItem(holder)
+        main.addItem(appItem); holder.submenu = edit; main.addItem(holder)
         NSApp.mainMenu = main
     }
 
@@ -741,9 +801,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { down ? app.keyDown() : app.keyUp() }
             return noErr
         }, specs.count, &specs, Unmanaged.passUnretained(self).toOpaque(), nil)
-        let err = RegisterEventHotKey(UInt32(kVK_ANSI_T), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x4F545348, id: 1),
+        applyHotKey()
+    }
+
+    /// The shortcut chosen in Settings, ⌃⌥T unless changed. Replaces the one registered before.
+    private func applyHotKey() {
+        guard testSuite == nil else { return }
+        if let old = hotKey { UnregisterEventHotKey(old); hotKey = nil }
+        let k = prefs.hotKey
+        let mods = (k.command ? cmdKey : 0) | (k.option ? optionKey : 0) | (k.control ? controlKey : 0) | (k.shift ? shiftKey : 0)
+        let err = RegisterEventHotKey(UInt32(k.keyCode), UInt32(mods), EventHotKeyID(signature: 0x4F545348, id: 1),
                                       GetApplicationEventTarget(), 0, &hotKey)
-        if err != noErr { NSLog("OneTask: could not register hot key (%d)", err) }
+        if err != noErr { NSLog("OneTask: could not register hot key (%d)", err); say("\(k.label) is taken by another app. Pick another in Settings.") }
     }
 }
 

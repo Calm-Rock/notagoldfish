@@ -11,14 +11,31 @@ final class WakePhrase: @unchecked Sendable {
     private static let heard = "Keyword spotter did detect keyword"
     private var onHeard: (() -> Void)?
     private var lifeline: Pipe?     // closes when this app ends, however it ends, which stops the log reader
+    private var turn = 0, active = false, aliveTimer: Timer?
 
+    /// Experimental, and off unless switched on in Settings. Until then no log reader runs at all.
     func watch(_ run: @escaping () -> Void) {
         onHeard = run
-        launch()
+        guard !active else { return }
+        active = true
+        turn += 1
+        launch(turn)
         if #available(macOS 14.2, *) { keepAlive() }
     }
 
-    private func launch() {
+    /// Ends the log reader and stops looking after Apple's listener.
+    func stop() {
+        guard active else { return }
+        active = false
+        turn += 1
+        aliveTimer?.invalidate(); aliveTimer = nil
+        let life = lifeline
+        lifeline = nil
+        try? life?.fileHandleForWriting.close()      // the shell's cat ends, and it stops the reader
+    }
+
+    private func launch(_ mine: Int) {
+        guard active, turn == mine else { return }
         let filter = "process == \"AXVisualSupportAgent\" AND subsystem == \"com.apple.Accessibility\" AND category == \"AVS\" AND eventMessage == \"\(Self.heard)\""
         let p = Process(), out = Pipe(), life = Pipe()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -26,10 +43,14 @@ final class WakePhrase: @unchecked Sendable {
         p.standardInput = life; p.standardOutput = out; p.standardError = FileHandle.nullDevice
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let data = h.availableData
-            if data.isEmpty {       // the reader ended: start another shortly
+            if data.isEmpty {       // the reader ended: start another shortly, unless it was stopped
                 h.readabilityHandler = nil
-                try? life.fileHandleForWriting.close()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self?.launch() }
+                DispatchQueue.main.async {
+                    guard let self, self.lifeline === life else { return }
+                    try? life.fileHandleForWriting.close()
+                    self.lifeline = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.launch(mine) }
+                }
                 return
             }
             // The first line repeats the filter, so it contains the message too.
@@ -49,6 +70,7 @@ final class WakePhrase: @unchecked Sendable {
     /// The wait doubles after each restart that does not help, so this can never loop quickly.
     @available(macOS 14.2, *)
     private func keepAlive() {
+        aliveTimer?.invalidate()
         let t = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             guard let self else { return }
             guard Self.shouldListen, let agent = Self.agent() else { self.deafChecks = 0; return }
@@ -61,6 +83,7 @@ final class WakePhrase: @unchecked Sendable {
             kill(agent.pid, SIGTERM)
         }
         t.tolerance = 5
+        aliveTimer = t
     }
 
     private static var shouldListen: Bool {

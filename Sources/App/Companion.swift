@@ -33,6 +33,19 @@ final class Companion {
         get { model.defaults.object(forKey: "recapHour") == nil ? 18 : (model.defaults.integer(forKey: "recapHour") < 0 ? nil : model.defaults.integer(forKey: "recapHour")) }
         set { model.defaults.set(newValue ?? -1, forKey: "recapHour") }
     }
+    var weeklyCard: Bool { model.defaults.object(forKey: "weeklyCard") as? Bool ?? true }
+    /// Sites by host and apps by exact name (Settings, Memory).
+    private var distractions: [String] { model.defaults.stringArray(forKey: "distractionSites") ?? defaultDistractions }
+    var hasSessions: Bool { !sessions.isEmpty }
+
+    /// Past task names for the task box to offer, best first. Worked out again after each change to the memory.
+    private var ranked: [String]?
+    var rankedNames: [String] {
+        if let ranked { return ranked }
+        let r = rankedTaskNames(sessions, now: Date())
+        ranked = r
+        return r
+    }
 
     init(model: Model, say: @escaping (String, String) -> Void) {
         self.model = model
@@ -45,6 +58,7 @@ final class Companion {
             else { sessions[i].outcome = .stopped; sessions[i].ended = sessions[i].ended ?? Date(); save() }
         }
         model.usualFor = { [weak self] task in self.flatMap { usualMinutes(for: task, in: $0.sessions, now: Date()) } }
+        model.rankedNames = { [weak self] in self?.rankedNames ?? [] }
         model.onFocusStart = { [weak self] t, m in self?.began(t, minutes: m) }
         model.onFocusEnd = { [weak self] how, spent in self?.ended(how, spent: spent) }
         model.onPauseChange = { [weak self] paused in self?.paused(paused) }
@@ -130,7 +144,7 @@ final class Companion {
         return Places.capture(apps: used, front: front?.id, never: never)
     }
 
-    /// Hosts and app names that are never stored ("Never Record…" in the menu).
+    /// Hosts and app names that are never stored (Settings, Memory, Never record).
     private var never: [String] { model.defaults.stringArray(forKey: "neverRecord") ?? [] }
 
     // MARK: Where was I
@@ -184,7 +198,7 @@ final class Companion {
         if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) > 120, scale == 1 { closeDrift(); return }
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: f.id).first
         var key: String?, limit: TimeInterval = 5 * 60 * scale
-        if let app, let title = Places.windowTitle(of: app), !privateWindow(title), let site = distraction(inTitle: title, task: model.core.task) { key = site; limit = 3 * 60 * scale }
+        if let app, let site = Places.driftSite(in: app, task: model.core.task, list: distractions) { key = site; limit = 3 * 60 * scale }
         else if !locked(), !Self.neverDrift.contains(f.id), Date().timeIntervalSince(startedAt) > 180 * scale {
             // The task's apps are the ones it was started in, plus what it used last time.
             let home = Set(early.filter { $0.value >= 30 * scale }.map(\.key))
@@ -204,7 +218,8 @@ final class Companion {
         guard let d = drift, let i = current else { return }
         let m = Int(Date().timeIntervalSince(d.since) / 60)
         // Never recorded: a listed app by name, a listed site by its host ("youtube.com" covers YouTube).
-        let listed = neverRecords(app: d.key, never) || neverRecords(url: d.key.lowercased().replacingOccurrences(of: " ", with: "") + ".com", never)
+        let listed = neverRecords(app: d.key, never) || neverRecords(url: d.key, never)
+            || neverRecords(url: d.key.lowercased().replacingOccurrences(of: " ", with: "") + ".com", never)
         if m >= 2, !listed { sessions[i].drifts.append(Drift(at: d.since, what: d.key, minutes: m)); save() }
     }
 
@@ -223,12 +238,13 @@ final class Companion {
     }
 
     private func recapIfTime() {
-        guard let hour = recapHour, Calendar.current.component(.hour, from: Date()) >= hour,
+        // Sunday evening: the week instead of the day, when the weekly card is on (at 6 PM if the daily recap is off).
+        let weekly = weeklyCard && Calendar.current.component(.weekday, from: Date()) == 1
+        guard let hour = recapHour ?? (weekly ? 18 : nil), Calendar.current.component(.hour, from: Date()) >= hour,
               model.core.phase == .idle || model.isRest, !model.setup else { return }
         let day = DateFormatter.localizedString(from: Date(), dateStyle: .short, timeStyle: .none)
         guard model.defaults.string(forKey: "recapShown") != day else { return }
-        // Sunday evening: the week instead of the day.
-        if Calendar.current.component(.weekday, from: Date()) == 1 {
+        if weekly {
             let w = insightsNow()
             guard w.thisWeek >= 10 else { return }
             model.defaults.set(day, forKey: "recapShown")
@@ -264,6 +280,7 @@ final class Companion {
     }
 
     private func save() {
+        ranked = nil
         guard canSave else { return }
         if sessions.count > 3000 { let cut = sessions.count - 3000; sessions.removeFirst(cut); current = current.map { $0 - cut } }
         store.save(sessions, now: Date())

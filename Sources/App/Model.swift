@@ -51,6 +51,11 @@ final class Model: ObservableObject {
         let chosen = entry.minutes ?? Int(customMinutes) ?? lastMinutes
         return estimateNote(chosen: chosen, usual: u).map { _ in ("Usually takes you \(u.minutes) min", u.minutes) }
     }
+    /// Past task names, best first, from memory.
+    var rankedNames: (() -> [String])?
+    /// A past name to finish what is being typed, so names converge and estimates and "where was I" match.
+    var completion: TaskCompletion? { setup ? completeTask(draft, from: rankedNames?() ?? []) : nil }
+    func acceptCompletion() { if let c = completion { draft = c.name } }
     var onTick: (() -> Void)?        // menu bar text may have changed
 
     let defaults: UserDefaults
