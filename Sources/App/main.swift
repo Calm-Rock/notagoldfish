@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let shareKey = "shareDetailsWithAssistants"
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        _ = Model.folder     // first of all: moves the OneTask folder from before the rename, if it is the only one
         let defaults = testSuite.flatMap { UserDefaults(suiteName: $0) } ?? .standard
         let firstRun = testSuite == nil && !defaults.bool(forKey: "launchedBefore")
         if testSuite == nil {

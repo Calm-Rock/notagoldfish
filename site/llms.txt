@@ -7,7 +7,7 @@
 - Platform: macOS 14 or later. Voice needs macOS 26.
 - Price: free. Licence: MIT.
 - Source: https://github.com/Calm-Rock/notagoldfish
-- The app makes no network connections. Its memory is plain files in `~/Library/Application Support/OneTask` on the Mac.
+- The app makes no network connections. Its memory is plain files in `~/Library/Application Support/Not A Goldfish` on the Mac.
 - Not yet signed by Apple: on first launch open System Settings, Privacy & Security, then Open Anyway.
 
 ## What it does

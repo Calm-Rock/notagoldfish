@@ -255,14 +255,15 @@ final class Model: ObservableObject {
 
     private func persist() { defaults.set(try? JSONEncoder().encode(core), forKey: "state") }
 
-    static var historyURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(ProcessInfo.processInfo.environment["ONETASK_SUITE"] ?? "OneTask")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("history.csv")
+    /// Settled once, on first use, so the folder from before the rename is moved across before anything reads or writes.
+    static let folder = settleDataFolder(dataFolders(), canMove: true)
+
+    static var dataDir: URL {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
     }
 
-    static var dataDir: URL { historyURL.deletingLastPathComponent() }
+    static var historyURL: URL { dataDir.appendingPathComponent("history.csv") }
 
     /// Thoughts put aside during a task, one per line.
     private static var laterURL: URL { dataDir.appendingPathComponent("later.txt") }

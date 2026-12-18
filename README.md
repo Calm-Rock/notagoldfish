@@ -34,7 +34,7 @@ The very first launch opens a short window with three steps, Back and Next: name
 ## Memory
 
 The goldfish keeps a small memory of your focus sessions in one file on your Mac
-(`~/Library/Application Support/OneTask/memory.json`) and uses it to:
+(`~/Library/Application Support/Not A Goldfish/memory.json`) and uses it to:
 
 - **Pick up where you left off.** When a task stops it notes the apps, browser tabs and documents it used.
   Start the task again (or say "where was I?") and it reopens what is closed. Firefox tabs come from
@@ -131,7 +131,7 @@ and paste what it prints into `~/.claude/settings.json` (merge it into `"hooks"`
 ## Privacy
 
 - **What it reads.** The app in front, all the time a task runs. With Accessibility allowed: window titles and the document open in a window. Tab titles and URLs from Chrome, Safari, Edge and Brave (with Automation allowed) and from Firefox (its own session file). It reads these when a task stops or pauses, to reopen them later, and during a task it checks the front tab's address against the distraction list. It does not read pages, keystrokes or the screen.
-- **Where it lives.** In `~/Library/Application Support/OneTask`, as plain files on this Mac: `memory.json` (sessions and where they were left), one rolling backup `memory.bak.json`, `later.txt`, `history.csv`, `state.json`, `token`, and with agents `agents.jsonl` and `questions.jsonl` (see Working with agents). If `memory.json` ever cannot be read it is copied to `memory-unreadable-<date>.json` before anything is written, and the backup is used.
+- **Where it lives.** In `~/Library/Application Support/Not A Goldfish`, as plain files on this Mac: `memory.json` (sessions and where they were left), one rolling backup `memory.bak.json`, `later.txt`, `history.csv`, `state.json`, `token`, and with agents `agents.jsonl` and `questions.jsonl` (see Working with agents). If `memory.json` ever cannot be read it is copied to `memory-unreadable-<date>.json` before anything is written, and the backup is used.
 - **What leaves the Mac.** Nothing. The app makes no network connections. The one way out is an assistant you connect through the MCP server, which sees what is listed under "What is shared" above.
 - **Never recorded.** Chrome incognito windows and Firefox private windows (Safari does not say which of its windows are private, so list the sites instead). Anything on the **Never record** list in Settings, Memory: sites such as `bank.com` (subdomains included) and apps by name. What you say is not written anywhere (set the defaults key `debugVoiceLog` to keep the last 50 sentences in `heard.txt` for tracing misreads).
 - **Forgetting.** **Forget a task** in Settings, Memory removes every session of one task, with where it was left and its estimates, from the memory, the backup, Start Again and the history log. **Clear All Memory…** next to it removes all sessions, the Later list, the history log and the backups. Both ask first, and neither can be undone.
@@ -147,9 +147,9 @@ For a wake phrase (experimental: turn on **"Pomo" wake phrase** in Settings, Voi
 Each asks once for permission to open the app. They use `onetask://start?task=...`, `done`, `pause`, `resume`, `more` and `break`.
 
 Breaks are 5 min, 10 after 45+ min of focus, 15 after 80+ min or every fourth session.
-Focus blocks of a minute or more are logged to `~/Library/Application Support/OneTask/history.csv`.
+Focus blocks of a minute or more are logged to `~/Library/Application Support/Not A Goldfish/history.csv`.
 
-The app was first called OneTask. Its identifier, executable, data folder and `onetask://` links keep that name, so permissions and history survive the rename.
+The app was first called OneTask. Its identifier, executable, settings domain and `onetask://` links keep that name, so permissions and shortcuts survive the rename. The data folder moved from `~/Library/Application Support/OneTask` to `~/Library/Application Support/Not A Goldfish`: the app moves it across at its first launch after the update (if both exist, the new one is used and the old one is left alone), and the MCP server reads the old one until then. `GOLDFISH_DATA` points both at another folder; `ONETASK_SUITE` test profiles keep their own folder.
 
 Code: `Sources/Core` is the pure timer logic (tested by `Tests/main.swift`), `Sources/App` is the UI.
 For manual testing, set `ONETASK_SUITE=name` to isolate data and pass `--start "Task" <seconds>`, `--setup`, `--settings` or `--welcome`.

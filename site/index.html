@@ -74,6 +74,10 @@ button{font:inherit;color:inherit}
 .btn svg{width:15px;height:15px;flex:none}
 .plain{margin-top:20px;font-size:.975rem}
 .note{margin-top:6px;max-width:40ch;color:var(--soft);font-size:.875rem;line-height:1.45}
+/* shown once the download starts; the line is held open beforehand, so nothing moves */
+.firstrun{margin-top:10px;min-height:1.45em;color:var(--soft);font-size:.875rem;line-height:1.45;opacity:0;transition:opacity .6s ease}
+.firstrun.on{opacity:1}
+.firstrun+.plain{margin-top:8px}
 .send{display:none;margin-top:14px;color:var(--soft);font-size:.9375rem;text-decoration:underline;text-decoration-color:var(--mist);text-underline-offset:4px;min-height:44px;align-items:center}
 .send:hover{color:var(--ink)}
 @media (max-width:899px){.send{display:inline-flex}}
@@ -280,11 +284,11 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
           <a class="btn" href="https://github.com/Calm-Rock/notagoldfish"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>Get it on GitHub</a>
           <div class="pair">
             <a class="btn alt" href="film.mp4" data-demo aria-haspopup="dialog"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L2.9.7a.6.6 0 0 0-.9.5Z" fill="currentColor"/></svg>Watch the demo</a>
-            <a class="btn alt" href="downloads/NotAGoldfish.dmg" download><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2.5 14.5h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download for Mac</a>
+            <a class="btn alt" href="downloads/NotAGoldfish.dmg" download data-firstrun="firstrun-hero"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2.5 14.5h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download for Mac</a>
           </div>
         </div>
+        <p class="firstrun" id="firstrun-hero" aria-live="polite"></p>
         <p class="plain">Free and open source. macOS 14 or later.</p>
-        <p class="note">Not yet signed by Apple, so on first launch open System Settings, Privacy &amp; Security, then Open Anyway.</p>
         <a class="send" href="mailto:?subject=Not%20A%20Goldfish&amp;body=https%3A%2F%2Fnotagoldfish.site%2F">Send this to my Mac</a>
       </div>
       <div class="hero-clip">
@@ -388,7 +392,7 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
       <h2 id="priv-h"><span>Its memory</span> stays on your Mac.</h2>
       <dl class="priv">
         <div><dt>What it reads</dt><dd>The app in front while a task runs. With Accessibility allowed, window titles and the documents you have open. The tabs open in your browsers. Never pages, keystrokes or the screen.</dd></div>
-        <div><dt>Where it lives</dt><dd>Plain files on your Mac, in <code>~/Library/Application Support/OneTask</code>.</dd></div>
+        <div><dt>Where it lives</dt><dd>Plain files on your Mac, in <code>~/Library/Application Support/Not A Goldfish</code>.</dd></div>
         <div><dt>What leaves your Mac</dt><dd>Nothing. The app makes no network connections. The one way out is an assistant you choose to connect, and it sees tabs, titles and file paths only if you turn that on.</dd></div>
         <div><dt>What you control</dt><dd>Forget one task, clear all memory, or list the sites and apps it should never record. Chrome incognito and Firefox private windows are never recorded.</dd></div>
       </dl>
@@ -449,10 +453,10 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
       <a class="btn" href="https://github.com/Calm-Rock/notagoldfish"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>Get it on GitHub</a>
       <div class="pair">
         <a class="btn alt" href="film.mp4" data-demo aria-haspopup="dialog"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1.2v11.6a.6.6 0 0 0 .9.5l9.6-5.8a.6.6 0 0 0 0-1L2.9.7a.6.6 0 0 0-.9.5Z" fill="currentColor"/></svg>Watch the demo</a>
-        <a class="btn alt" href="downloads/NotAGoldfish.dmg" download><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2.5 14.5h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download for Mac</a>
+        <a class="btn alt" href="downloads/NotAGoldfish.dmg" download data-firstrun="firstrun-get"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2.5 14.5h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Download for Mac</a>
       </div>
     </div>
-    <p class="note" style="margin-top:16px">Not yet signed by Apple, so on first launch open System Settings, Privacy &amp; Security, then Open Anyway.</p>
+    <p class="firstrun" id="firstrun-get" aria-live="polite"></p>
     <a class="send" href="mailto:?subject=Not%20A%20Goldfish&amp;body=https%3A%2F%2Fnotagoldfish.site%2F">Send this to my Mac</a>
   </section>
 </main>
@@ -701,6 +705,14 @@ html:not(.js) .ring-art,html:not(.js) .ring-ui{display:none}
       if (opener) { focus(opener); opener = null }
     })
   }
+
+  /* ---------- after a download starts: one calm line on getting past Gatekeeper ---------- */
+  document.querySelectorAll('[data-firstrun]').forEach(a => a.addEventListener('click', () => {
+    const line = $(a.getAttribute('data-firstrun'))
+    if (!line || line.classList.contains('on')) return
+    line.textContent = 'First launch: System Settings, Privacy & Security, Open Anyway.'
+    line.classList.add('on')
+  }))
 
   /* ---------- hero clip: loops while on screen; an animated WebP if muted autoplay is refused ---------- */
   const heroClip = $('hero-clip')

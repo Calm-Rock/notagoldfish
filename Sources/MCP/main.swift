@@ -8,11 +8,8 @@ import Foundation
 // Tabs, page titles and file paths are given out only when the user switched that on in the app.
 
 let version = "1.1.0"
-let dataDir: URL = {
-    if let d = ProcessInfo.processInfo.environment["GOLDFISH_DATA"] { return URL(fileURLWithPath: d) }
-    return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        .appendingPathComponent(ProcessInfo.processInfo.environment["ONETASK_SUITE"] ?? "OneTask")
-}()
+// The app moves the old OneTask folder across at launch. Until it has, the server reads that one where it is.
+let dataDir = settleDataFolder(dataFolders(), canMove: false)
 let stateURL = dataDir.appendingPathComponent("state.json")
 
 // MARK: Reading the app

@@ -6,8 +6,9 @@ cd "${0:A:h}"
 # Built outside the project: macOS tags files under Desktop with metadata that codesign rejects.
 B="${TMPDIR:-/tmp}/onetask-build"
 APP="$B/Not A Goldfish.app"
-# The app was first called OneTask. The identifier, executable, data folder and onetask:// links keep that name,
-# so permissions, history and shortcuts survive the rename.
+# The app was first called OneTask. The identifier, executable, settings domain and onetask:// links keep that name,
+# so permissions and shortcuts survive the rename. The data folder is ~/Library/Application Support/Not A Goldfish;
+# the app moves the old OneTask folder there at launch.
 rm -rf "$B"; mkdir -p "$APP"/Contents/{MacOS,Resources} "$B/icon.iconset"
 FLAGS=(-O -swift-version 5 -target "$(uname -m)-apple-macosx14.0")
 

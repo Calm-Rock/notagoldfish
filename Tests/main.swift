@@ -491,4 +491,34 @@ do {
     let s = StateFile(timer: c, shareDetails: false, blockStart: at(-60), withYou: ["/code/api"])
     check(decodeState(encodeState(s)!) == s, "the block and the marks round trip in state.json")
 }
+
+// The data folder, renamed from OneTask
+do {
+    let home = URL(fileURLWithPath: "/Users/me"), lib = "/Users/me/Library/Application Support/"
+    let f = dataFolders(env: [:], home: home)
+    check(f.new.path == lib + "Not A Goldfish" && f.old?.path == lib + "OneTask", "the folder carries the app's name, OneTask was before")
+    let suite = dataFolders(env: ["ONETASK_SUITE": "t1"], home: home), given = dataFolders(env: ["GOLDFISH_DATA": "/x/d", "ONETASK_SUITE": "t1"], home: home)
+    check(suite.new.path == lib + "t1" && suite.old == nil, "a test profile keeps its own folder")
+    check(given.new.path == "/x/d" && given.old == nil, "GOLDFISH_DATA wins")
+    check(dataFolderStep(newExists: false, oldExists: true, canMove: true) == .moveOld && dataFolderStep(newExists: false, oldExists: true, canMove: false) == .useOld
+          && dataFolderStep(newExists: true, oldExists: true, canMove: true) == .useNew && dataFolderStep(newExists: false, oldExists: false, canMove: true) == .useNew
+          && dataFolderStep(newExists: true, oldExists: false, canMove: true) == .useNew, "the move decision")
+    struct Stuck: Error {}
+    check(settleDataFolder(f, canMove: true, exists: { $0 == f.old }, move: { _, _ in throw Stuck() }) == f.old, "a failed move keeps the old folder in use")
+
+    let fm = FileManager.default, root = fm.temporaryDirectory.appendingPathComponent("goldfish-folder-\(UUID().uuidString)")
+    let real = DataFolders(new: root.appendingPathComponent("Not A Goldfish"), old: root.appendingPathComponent("OneTask"))
+    func put(_ dir: URL, _ text: String) {
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? Data(text.utf8).write(to: dir.appendingPathComponent("memory.json"))
+    }
+    func memory(_ dir: URL) -> String? { (try? Data(contentsOf: dir.appendingPathComponent("memory.json"))).map { String(decoding: $0, as: UTF8.self) } }
+    put(real.old!, "old")
+    check(settleDataFolder(real, canMove: false) == real.old && memory(real.old!) == "old" && !fm.fileExists(atPath: real.new.path), "the MCP server reads the old folder and moves nothing")
+    check(settleDataFolder(real, canMove: true) == real.new && memory(real.new) == "old" && !fm.fileExists(atPath: real.old!.path), "the app moves the old folder across")
+    check(settleDataFolder(real, canMove: true) == real.new && memory(real.new) == "old", "moved once, then left alone")
+    put(real.old!, "older")
+    check(settleDataFolder(real, canMove: true) == real.new && memory(real.new) == "old" && memory(real.old!) == "older", "both there: the new one wins, the old one is untouched")
+    try? fm.removeItem(at: root)
+}
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
