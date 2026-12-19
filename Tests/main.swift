@@ -534,4 +534,43 @@ do {
     check(settleDataFolder(real, canMove: true) == real.new && memory(real.new) == "old" && memory(real.old!) == "older", "both there: the new one wins, the old one is untouched")
     try? fm.removeItem(at: root)
 }
+
+// Time's up keeps Focus mode until the alarm gives up
+do {
+    var c = TimerCore(); c.start(task: "A", seconds: 600, now: t0)
+    check(focusWanted(c, now: at(10)), "running: focus mode on")
+    _ = c.tick(now: at(600))
+    check(focusWanted(c, now: at(601)) && focusWanted(c, now: at(600 + 604)), "time's up keeps it while the alarm rings")
+    check(!focusWanted(c, now: at(600 + 605)) && !focusWanted(c, now: at(99999)), "released when the alarm gives up, or after sleeping past it")
+    c.extend(300, now: at(2000)); check(focusWanted(c, now: at(2001)), "time added: on again")
+    c.pause(now: at(2010)); check(!focusWanted(c, now: at(2011)), "paused: off")
+    var b = TimerCore(); b.start(task: "Break", seconds: 300, kind: .rest, now: t0); check(!focusWanted(b, now: at(1)), "a break: off")
+    _ = b.tick(now: at(300)); check(!focusWanted(b, now: at(301)), "break's over: off")
+    check(!focusWanted(TimerCore(), now: t0), "nothing on: off")
+    check(isRinging(overtimeSecond: alarmGivesUp - 1) && !isRinging(overtimeSecond: alarmGivesUp), "the alarm and the lock give up together")
+}
+
+// Warnings before zero
+do {
+    check(endWarningDue(before: 61, now: 60, total: 1500, handled: []) == 60, "a minute left")
+    check(endWarningDue(before: 60.4, now: 59.6, total: 1500, handled: []) == 60, "a minute left between ticks")
+    check(endWarningDue(before: 59, now: 58, total: 1500, handled: []) == nil, "nothing between points")
+    check(endWarningDue(before: 31, now: 30, total: 1500, handled: [60]) == 30, "the 30 second one after the first")
+    check(endWarningDue(before: 31, now: 30, total: 1500, handled: [30]) == nil, "I'm good skips the 30 second one")
+    check(endWarningDue(before: 61, now: 60, total: 1500, handled: [30]) == nil, "a later point covers the earlier")
+    check(endWarningDue(before: 61, now: 25, total: 1500, handled: []) == 30, "slept past both: only one")
+    check(endWarningDue(before: 65, now: 40, total: 1500, handled: []) == 60, "held back by another question, shown when it closes")
+    check(endWarningDue(before: 65, now: 0, total: 1500, handled: []) == nil, "never at zero")
+    check(endWarningDue(before: 61, now: 60, total: 170, handled: []) == nil, "none for tasks under 3 minutes")
+    check(endWarningDue(before: 60, now: 59, total: 600, handled: []) == nil, "set to exactly a minute: no first warning")
+    check(endWarningText(60) == "1 minute left. Need more?" && endWarningText(30) == "30 seconds left. Need more?", "warning texts")
+}
+
+// Back to task takes the history row back
+do {
+    let head = "finished_at,minutes,task\n", row = "2026-01-01T10:00:00Z,25,\"A\"\n"
+    check(csvDroppingLast(row, from: head + row) == head, "the row just written goes")
+    check(csvDroppingLast(row, from: head + row + "2026-01-01T10:01:00Z,5,\"B\"\n") == nil, "not if something came after")
+    check(csvDroppingLast(row, from: head + "x" + row) == nil && csvDroppingLast("", from: head) == nil, "only a whole row")
+}
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

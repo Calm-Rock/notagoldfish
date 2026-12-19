@@ -2,6 +2,7 @@ import AppKit
 
 /// Focus mode: 30 seconds to open what the task needs, then only those apps (2 to 4, set in Settings) can be used until it ends.
 /// Nothing the user had open is ever closed. Other apps are hidden, and opening one leads straight back to the task.
+/// Pausing, a break or ten unanswered minutes of time's up let go but keep the apps, so the same task comes back locked as it was.
 @MainActor
 final class FocusGuard {
     private struct Saved: Codable { var task: String, allowed: [String], hidden: Set<String>, locked: Bool }
@@ -51,7 +52,8 @@ final class FocusGuard {
         } else { skip = model.core.task } }
     }
 
-    private var wanted: Bool { enabled && model.core.phase == .running && !model.isRest && (!isTest || testOnly != nil) }
+    /// Kept through time's up until the alarm gives up, so more time on the same task carries on with no gap.
+    private var wanted: Bool { enabled && focusWanted(model.core, now: Date()) && (!isTest || testOnly != nil) }
 
     /// Call whenever the timer changes.
     func update(front: NSRunningApplication?) {

@@ -36,7 +36,7 @@ struct PillView: View {
                 HStack(spacing: 6) {
                     Text(ask.text).font(.system(size: 13.5, weight: .medium)).lineLimit(2).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
-                    Chip(title: ask.no, filled: false) { ask.answer(false) }.frame(width: 58)
+                    Chip(title: ask.no, filled: false) { ask.answer(false) }.frame(width: ask.no.count > 7 ? 70 : 58)
                     Chip(title: ask.yes, filled: true) { ask.answer(true) }.frame(width: 66)
                 }
                 .padding(.horizontal, 16)
@@ -114,12 +114,14 @@ private struct DialView: View {
 
     private var face: some View {
         VStack(spacing: 5) {
-            // With agents waiting, the task keeps one line so the line about them fits under the time.
-            let agents = m.agentLine
+            // With agents waiting, at time's up, or with a way back to the task, the name keeps one line so the rest fits.
+            let back = m.isRest ? m.breakFrom?.task : nil, focusUp = finished && !m.isRest
+            let agents = finished || back != nil ? nil : m.agentLine
+            let oneLine = agents != nil || back != nil || focusUp
             Text(finished && m.isRest ? "Break's over" : m.core.task)
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
-                .multilineTextAlignment(.center).lineLimit(agents == nil ? 2 : 1).truncationMode(.tail)
-                .frame(width: 102).frame(height: agents == nil ? 32 : 16, alignment: .bottom)
+                .multilineTextAlignment(.center).lineLimit(oneLine ? 1 : 2).truncationMode(.tail)
+                .frame(width: 102).frame(height: oneLine ? 16 : 32, alignment: .bottom)
                 .help(m.core.task)
             Button { if !finished { m.togglePause() } } label: {
                 Text((finished ? "+" : "") + m.timeText)
@@ -135,19 +137,25 @@ private struct DialView: View {
                     .lineLimit(1).truncationMode(.tail).frame(width: 112).padding(.top, -3)
             }
             HStack(spacing: 4) {
-                if finished {
+                if focusUp {
+                    RoundButton(title: "+5", label: "5 more minutes on this task") { m.extend() }
+                    RoundButton(title: "+10", label: "10 more minutes on this task") { m.extend(minutes: 10) }
+                    RoundButton(symbol: "checkmark", label: "Done", fill: coral) { m.done() }
+                } else if finished {
                     RoundButton(symbol: "plus", label: "5 more minutes") { m.extend() }
-                    if m.isRest { RoundButton(symbol: "arrow.right", label: "Back to work", fill: coral) { m.backToWork() } }
-                    else {
-                        RoundButton(symbol: "checkmark", label: "Done", fill: coral) { m.done() }
-                        RoundButton(symbol: "cup.and.saucer.fill", label: "Take a \(m.suggestedBreak) minute break") { m.startBreak() }
-                    }
+                    RoundButton(symbol: "arrow.right", label: "Back to work", fill: coral) { m.backToWork() }
                 } else {
                     RoundButton(symbol: "minus", label: "Remove \(m.shortenMinutes ?? 1) min") { m.shorten() }
                         .disabled(m.shortenMinutes == nil).opacity(m.shortenMinutes == nil ? 0.3 : 1)
                     RoundButton(symbol: "checkmark", label: m.isRest ? "End break" : "Done", fill: blue) { m.done() }
                     RoundButton(symbol: "plus", label: "Add 5 min") { m.extend() }
                 }
+            }
+            // Secondary, in plain text under the buttons.
+            if focusUp {
+                TextButton(title: "Break, \(m.suggestedBreak) min", label: "Finish and take a \(m.suggestedBreak) minute break") { m.startBreak() }
+            } else if let back {
+                TextButton(title: "Back to task", label: "Back to task: \(back)") { m.backToTask() }
             }
         }
         .offset(y: -1)
@@ -160,19 +168,41 @@ private struct DialView: View {
     }
 }
 
+/// A symbol in a circle, or a short text ("+10") in a pill of the same height.
 private struct RoundButton: View {
-    let symbol: String, label: String
+    var symbol = "", title: String? = nil
+    let label: String
     var fill: Color?
     let action: () -> Void
     @State private var over = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(fill == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
-                .frame(width: 27, height: 27)
-                .background(Circle().fill(fill.map { $0.opacity(over ? 0.8 : 1) } ?? .primary.opacity(over ? 0.22 : 0.11)))
-                .contentShape(Circle())
+            Group {
+                if let title { Text(title).font(.system(size: 11.5, weight: .bold).monospacedDigit()) }
+                else { Image(systemName: symbol).font(.system(size: 11, weight: .bold)) }
+            }
+            .foregroundStyle(fill == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+            .frame(width: title == nil ? 27 : 34, height: 27)
+            .background(Capsule().fill(fill.map { $0.opacity(over ? 0.8 : 1) } ?? .primary.opacity(over ? 0.22 : 0.11)))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain).onHover { over = $0 }
+        .help(label).accessibilityLabel(label)
+    }
+}
+
+/// A small plain text button, for the choice that is not the main one.
+private struct TextButton: View {
+    let title: String, label: String
+    let action: () -> Void
+    @State private var over = false
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(over ? HierarchicalShapeStyle.primary : .secondary)
+                .lineLimit(1).padding(.horizontal, 6).frame(height: 14).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { over = $0 }
+        .padding(.top, -2)
         .help(label).accessibilityLabel(label)
     }
 }

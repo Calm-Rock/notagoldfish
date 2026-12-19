@@ -135,9 +135,40 @@ func breakMinutes(afterFocus seconds: TimeInterval, sessionsToday: Int) -> Int {
     return seconds >= 45 * 60 ? 10 : 5
 }
 
+/// Seconds of overtime after which the alarm gives up: nobody is answering.
+let alarmGivesUp = 605
+
 /// Rings without a gap for 30 s, then for 5 s at the top of each minute up to ten minutes, then gives up.
 func isRinging(overtimeSecond s: Int) -> Bool {
-    s < 30 || (s >= 60 && s < 605 && s % 60 < 5)
+    s < 30 || (s >= 60 && s < alarmGivesUp && s % 60 < 5)
 }
 
+/// Whether Focus mode keeps its lock and Do Not Disturb: while a focus task runs, and at its time's up until the alarm
+/// gives up, so adding time carries on with no gap. Paused, a break or nothing on: off.
+func focusWanted(_ c: TimerCore, now: Date) -> Bool {
+    c.kind == .focus && (c.phase == .running || c.phase == .finished && c.overtime(now: now) < Double(alarmGivesUp))
+}
+
+/// Seconds left at which a focus task asks whether it needs more time, earliest first.
+let endWarnings = [60, 30]
+
+/// The warning to show now, if any: a point passed between `before` and `now` (seconds left) that was not already shown or
+/// declined, a later point covering the earlier ones. Passing both at once (the Mac slept) gives only the later one.
+/// None at zero, and none for tasks under 3 minutes.
+func endWarningDue(before: TimeInterval, now: TimeInterval, total: TimeInterval, handled: Set<Int>) -> Int? {
+    guard total >= 180, now > 0 else { return nil }
+    return endWarnings.filter { p in now <= Double(p) && before > Double(p) && !handled.contains { $0 <= p } }.min()
+}
+
+func endWarningText(_ p: Int) -> String { p >= 60 ? "\(p / 60) minute\(p >= 120 ? "s" : "") left. Need more?" : "\(p) seconds left. Need more?" }
+
+/// "Back to task" this soon after a break began carries on the same session instead of starting a new one.
+let reopenWindow: TimeInterval = 120
+
 func csvField(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+
+/// The log without its last row, when that row is `row` (written by this app just before). Nil when it is not.
+func csvDroppingLast(_ row: String, from csv: String) -> String? {
+    guard !row.isEmpty, csv.hasSuffix(row), csv.dropLast(row.count).isEmpty || csv.dropLast(row.count).hasSuffix("\n") else { return nil }
+    return String(csv.dropLast(row.count))
+}

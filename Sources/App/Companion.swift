@@ -61,6 +61,7 @@ final class Companion {
         model.rankedNames = { [weak self] in self?.rankedNames ?? [] }
         model.onFocusStart = { [weak self] t, m in self?.began(t, minutes: m) }
         model.onFocusEnd = { [weak self] how, spent in self?.ended(how, spent: spent) }
+        model.onFocusReopen = { [weak self] m in self?.reopened(minutes: m) }
         model.onPauseChange = { [weak self] paused in self?.paused(paused) }
         tick = Timer.scheduledTimer(withTimeInterval: min(5, max(1, 5 * scale * 4)), repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.every5s() } }
         if let app = NSWorkspace.shared.frontmostApplication { activated(app) }
@@ -100,7 +101,7 @@ final class Companion {
         guard let i = current, sessions.indices.contains(i) else { return }
         noteFront()
         sessions[i].outcome = how
-        sessions[i].spent = spent
+        sessions[i].spent += spent          // more than 0 before only for a session carried on with "Back to task"
         sessions[i].ended = Date()
         sessions[i].snapshot = snapshot()
         closeDrift()
@@ -111,6 +112,21 @@ final class Companion {
         if (how == .done || how == .rested), !parked.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.showLater?(self?.model.later ?? parked, self?.sessions[i].task ?? "") }
         }
+    }
+
+    /// "Back to task" just after a break began: the session that ended carries on, so it is counted once and its
+    /// planned and spent minutes simply grow. Anything else starts a new one.
+    private func reopened(minutes: Int) {
+        guard current == nil, let i = sessions.indices.last, sessions[i].task == model.core.task, sessions[i].outcome != .open else {
+            began(model.core.task, minutes: minutes); return
+        }
+        sessions[i].outcome = .open
+        sessions[i].ended = nil
+        sessions[i].planned += minutes
+        current = i
+        drift = nil
+        if let app = NSWorkspace.shared.frontmostApplication, app != .current { front = (app.bundleIdentifier ?? "", Date()) }
+        save()
     }
 
     private func paused(_ paused: Bool) {
@@ -227,13 +243,13 @@ final class Companion {
 
     func todayRecap() -> Recap {
         var all = sessions
-        if let i = current { all[i].spent = Int((model.core.elapsed(now: Date()) / 60).rounded()) }    // the task on now counts too
+        if let i = current { all[i].spent += Int((model.core.elapsed(now: Date()) / 60).rounded()) }    // the task on now counts too
         return recap(all, day: Date())
     }
 
     func insightsNow() -> Insights {
         var all = sessions
-        if let i = current { all[i].spent = Int((model.core.elapsed(now: Date()) / 60).rounded()) }
+        if let i = current { all[i].spent += Int((model.core.elapsed(now: Date()) / 60).rounded()) }
         return insights(all, now: Date())
     }
 

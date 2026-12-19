@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var laterBefore = 0, sayTurn = 0, askTurn = 0
     private var desk: AgentDesk!
     private var focusTaskOn = false, endTurn = 0, pendingBreak: Int?     // a focus task was on; the break card still to show
+    private var warnLeft: TimeInterval = 0, warned: Set<Int> = [], warnTask = "", warnAsk: Int?, tink: NSSound?    // the warnings before zero
     private let testSuite = ProcessInfo.processInfo.environment["ONETASK_SUITE"]
     /// This install's secret. A onetask:// link that carries it (t=...) is trusted; any other could come from a web page.
     private lazy var token = ensureToken(in: Model.dataDir)
@@ -54,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         model.onLayout = { [weak self] in self?.refresh() }
-        model.onTick = { [weak self] in self?.updateStatus() }
+        model.onTick = { [weak self] in self?.updateStatus(); self?.warnIfDue() }
         installEditMenu()
         registerHotKey()
         listener.prepare()
@@ -225,6 +226,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             if let self, self.askTurn == mine, self.model.ask != nil { self.model.ask = nil }
         }
+    }
+
+    private var warningOpen: Bool { model.ask != nil && warnAsk == askTurn }
+
+    /// "1 minute left. Need more?", then at 30 seconds, on focus tasks. Never over another question: shown when that
+    /// closes, if still before zero. The panel never takes keys, so typing elsewhere goes on.
+    private func warnIfDue() {
+        let c = model.core, left = c.remaining(now: Date()), before = warnLeft
+        guard c.phase == .running, c.kind == .focus, model.defaults.object(forKey: "warnBeforeEnd") as? Bool ?? true else { noteLeft(left); return }
+        guard !talking, !model.setup, model.ask == nil || warningOpen else { return }      // still counts as before, so it comes later
+        noteLeft(left)
+        guard let due = endWarningDue(before: before, now: left, total: c.total, handled: warned) else { return }
+        warned.insert(due)
+        askTurn += 1
+        let mine = askTurn
+        warnAsk = mine
+        model.ask = Ask(text: endWarningText(due), yes: "+10 min", no: "I'm good") { [weak self] more in
+            guard let self, self.askTurn == mine else { return }
+            self.model.ask = nil
+            if more { self.model.extend(minutes: 10) } else { self.warned.insert(endWarnings.last ?? 30) }     // and skips the next one
+        }
+        if model.soundName != "None" {
+            if tink == nil { tink = NSSound(named: "Tink")?.copy() as? NSSound; tink?.volume = 0.25 }     // a copy, so the shared Tink keeps its volume
+            tink?.stop(); tink?.play()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+            if let self, self.askTurn == mine, self.model.ask != nil { self.model.ask = nil }
+        }
+    }
+
+    /// More time left than last seen, or another task, arms both warnings again.
+    private func noteLeft(_ left: TimeInterval) {
+        if left > warnLeft || model.core.task != warnTask { warned = [] }
+        warnLeft = left; warnTask = model.core.task
     }
 
     private func showRecap(_ r: Recap) {
@@ -528,6 +563,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func timerChanged() {
+        // Paused, changed, finished or replaced: the warning goes. More time arms both again.
+        if warningOpen { model.ask = nil }
+        noteLeft(model.core.remaining(now: Date()))
         desk?.focus(focusBlockOn(model.core), task: model.core.task)
         let taskOn = model.core.kind == .focus && model.core.phase != .idle
         if focusTaskOn, !taskOn { focusTaskEnded() }
@@ -786,6 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let less = m.shortenMinutes { item(menu, "Remove \(less) Minute\(less == 1 ? "" : "s")") { m.shorten() } }
             item(menu, m.isRest ? "End Break" : "Done") { m.done() }
             if !m.isRest { item(menu, "Take a \(m.suggestedBreak) Minute Break") { m.startBreak() } }
+            else if m.breakFrom != nil { item(menu, "Back to Task") { m.backToTask() } }
             item(menu, "Cancel Timer") { m.cancel() }
         }
         if !m.recents.isEmpty {

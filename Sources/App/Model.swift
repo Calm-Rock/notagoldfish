@@ -7,6 +7,9 @@ struct Ask {
     let answer: (Bool) -> Void
 }
 
+/// The focus task a break followed: its name, when the break began, the time it had, and its history row if one was written.
+struct BreakFrom: Codable, Equatable { var task: String; var at: Date; var spent: TimeInterval; var row: String? }
+
 @MainActor
 final class Model: ObservableObject {
     static let presets: [(min: Int, hint: String)] = [
@@ -42,11 +45,18 @@ final class Model: ObservableObject {
     @Published var nudgeName = 0
     @Published private(set) var lastMinutes: Int
     @Published private(set) var sessionsToday = 0
+    /// Set during a break that followed a focus task: "Back to task".
+    @Published private(set) var breakFrom: BreakFrom? { didSet { defaults.set(breakFrom.flatMap { try? JSONEncoder().encode($0) }, forKey: "breakFrom") } }
+    /// Focus time from before the break of a session carried on with "Back to task", so its history row covers both.
+    private var carried: TimeInterval = 0 { didSet { defaults.set(carried, forKey: "focusCarried") } }
+    private var lockWanted = false
 
     var onLayout: (() -> Void)?      // panel size may have changed
     /// Memory hooks: a focus task began, ended (how, minutes spent), or was paused or resumed.
     var onFocusStart: ((String, Int) -> Void)?
     var onFocusEnd: ((Outcome, Int) -> Void)?
+    /// "Back to task" soon after a break began: the session that ended carries on, with these minutes more planned.
+    var onFocusReopen: ((Int) -> Void)?
     var onPauseChange: ((Bool) -> Void)?
     /// How long tasks like this one usually take, from memory.
     var usualFor: ((String) -> Usual?)?
@@ -84,6 +94,9 @@ final class Model: ObservableObject {
                 core.reset()
             } else if core.phase == .finished { ringStart = Date() }
         }
+        if core.kind == .rest, core.phase != .idle, let d = defaults.data(forKey: "breakFrom") { breakFrom = try? JSONDecoder().decode(BreakFrom.self, from: d) }
+        if core.kind == .focus, core.phase != .idle { carried = defaults.double(forKey: "focusCarried") }
+        lockWanted = focusWanted(core, now: Date())
         syncTimer()
         syncDial()
     }
@@ -93,7 +106,7 @@ final class Model: ObservableObject {
     var timeText: String { clock(core.phase == .finished ? core.overtime(now: now).rounded(.down) : core.remaining(now: now)) }
     var fractionLeft: Double { core.fractionLeft(now: now) }
     var isRest: Bool { core.kind == .rest }
-    var suggestedBreak: Int { breakMinutes(afterFocus: core.elapsed(now: now), sessionsToday: sessionsToday + 1) }
+    var suggestedBreak: Int { breakMinutes(afterFocus: core.elapsed(now: now) + carried, sessionsToday: sessionsToday + 1) }
     var soundName: String {
         get { defaults.string(forKey: "sound") ?? "Glass" }
         set { defaults.set(newValue, forKey: "sound"); play() }
@@ -144,6 +157,7 @@ final class Model: ObservableObject {
     func start(task: String, minutes: Int, seconds: TimeInterval? = nil) {
         endFocus(.switched)
         logFocus()
+        carried = 0
         lastTask = task
         lastMinutes = minutes
         defaults.set(minutes, forKey: "lastMinutes")
@@ -157,9 +171,23 @@ final class Model: ObservableObject {
 
     func startBreak(minutes: Int? = nil) {
         let m = minutes ?? suggestedBreak
+        let from = core.phase != .idle && core.kind == .focus ? core.task : nil, spent = core.elapsed(now: Date()) + carried
         endFocus(core.phase == .finished ? .done : .rested)
-        logFocus()
+        let row = logFocus()
+        carried = 0
         change { $0.start(task: "Break", seconds: Double(m * 60), kind: .rest, now: Date()) }
+        breakFrom = from.map { BreakFrom(task: $0, at: Date(), spent: spent, row: row) }
+    }
+
+    /// From a break taken by mistake: the task it followed, for 10 minutes more, Focus mode coming back as it was.
+    /// Within two minutes of the break starting it is the same session, so it is counted once, with its time added up.
+    func backToTask() {
+        guard isRest, core.phase != .idle, let b = breakFrom else { return }
+        let same = Date().timeIntervalSince(b.at) < reopenWindow
+        if same { carried = b.row.map { takeBack($0) ? b.spent : 0 } ?? b.spent }
+        lastTask = b.task
+        change { $0.start(task: b.task, seconds: 600, now: Date()) }
+        if same { onFocusReopen?(10) } else { onFocusStart?(b.task, 10) }
     }
 
     func togglePause() {
@@ -199,6 +227,9 @@ final class Model: ObservableObject {
     private func change(_ body: (inout TimerCore) -> Void) {
         now = Date()
         body(&core)
+        if core.kind != .rest || core.phase == .idle { breakFrom = nil }
+        if core.phase == .idle { carried = 0 }
+        lockWanted = focusWanted(core, now: now)
         playing?.stop()
         ringStart = nil
         setup = false
@@ -233,6 +264,8 @@ final class Model: ObservableObject {
             setup = false
             persist(); syncDial(); onTick?(); onChange?()
         }
+        // Ten minutes of time's up with no answer: Focus mode lets go.
+        if focusWanted(core, now: t) != lockWanted { lockWanted.toggle(); onChange?() }
         if let ringStart {
             let ring = isRinging(overtimeSecond: Int(t.timeIntervalSince(ringStart)))
             if ring, playing?.isPlaying != true { play(loop: true) }
@@ -302,10 +335,10 @@ final class Model: ObservableObject {
         sessionsToday = defaults.string(forKey: "day") == Self.day(Date()) ? defaults.integer(forKey: "dayCount") : 0
     }
 
-    /// Records the current focus block, if it lasted at least a minute.
-    private func logFocus() {
-        let end = Date(), spent = core.elapsed(now: end)
-        guard core.phase != .idle, core.kind == .focus, spent >= 60 else { return }
+    /// Records the current focus block, if it lasted at least a minute. Returns the row written.
+    @discardableResult private func logFocus() -> String? {
+        let end = Date(), spent = core.elapsed(now: end) + carried
+        guard core.phase != .idle, core.kind == .focus, spent >= 60 else { return nil }
         refreshToday()
         sessionsToday += 1
         defaults.set(Self.day(end), forKey: "day")
@@ -319,5 +352,15 @@ final class Model: ObservableObject {
         } else {
             try? ("finished_at,minutes,task\n" + row).write(to: url, atomically: true, encoding: .utf8)
         }
+        return row
+    }
+
+    /// Takes back the row of a session that carries on, so it gets one row when it really ends. False if the log changed since.
+    private func takeBack(_ row: String) -> Bool {
+        guard let csv = try? String(contentsOf: Self.historyURL, encoding: .utf8), let rest = csvDroppingLast(row, from: csv),
+              (try? rest.write(to: Self.historyURL, atomically: true, encoding: .utf8)) != nil else { return false }
+        refreshToday()
+        if sessionsToday > 0 { sessionsToday -= 1; defaults.set(sessionsToday, forKey: "dayCount") }
+        return true
     }
 }

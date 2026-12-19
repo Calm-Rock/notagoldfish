@@ -164,6 +164,8 @@ private struct GeneralPane: View {
                 Picker("Alarm sound", selection: p.sound) { ForEach(Model.sounds + ["None"], id: \.self) { Text($0).tag($0) } }
                 LabeledContent("Shortcut") { HotKeyRecorder(p: p) }
                 note("Tap it to type a task. Hold it to say one.")
+                Toggle("Warn before time runs out", isOn: p.flag("warnBeforeEnd", true))
+                note("A minute, then 30 seconds, before a focus task of 3 minutes or more ends, the ring asks if you need more.")
             }
             Section("Recap") {
                 Toggle("Evening recap", isOn: p.recapOn)
@@ -235,7 +237,7 @@ private struct FocusPane: View {
                     ForEach(focusAppChoices, id: \.self) { Text("\($0)").tag($0) }
                 }
                 .pickerStyle(.segmented)
-                note("Starting a task gives you 30 seconds to open what it needs. Then it keeps you to the apps you used last, until you pause, take a break or finish. Nothing is closed; other apps are hidden.")
+                note("Starting a task gives you 30 seconds to open what it needs. Then it keeps you to the apps you used last, until you pause, take a break or finish. It stays on at time's up, so more time carries on, until 10 minutes go by unanswered. Nothing is closed; other apps are hidden.")
             }
             Section {
                 AppList(ids: p.list("alwaysAllowed", defaultAlwaysAllowed))

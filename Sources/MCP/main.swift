@@ -19,7 +19,7 @@ func loadSessions() -> [Session] {
     var all = decodeMemory(d) ?? []
     // The task on now counts with the time spent so far.
     if let i = all.indices.last, all[i].outcome == .open, let c = loadState(), c.phase != .idle, c.kind == .focus, c.task == all[i].task {
-        all[i].spent = Int((c.elapsed(now: Date()) / 60).rounded())
+        all[i].spent += Int((c.elapsed(now: Date()) / 60).rounded())     // after "Back to task" it already holds the time before the break
     }
     return all
 }
