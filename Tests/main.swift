@@ -144,6 +144,8 @@ check(lastPlace(for: "writing report", in: hist, now: day0)?.snapshot == snap, "
 check(lastPlace(for: "Call mom", in: hist, now: day0) == nil, "nothing for other tasks")
 check(lastPlace(for: "Write report", in: hist, now: day0.addingTimeInterval(40 * 86400)) == nil, "a month later it is gone")
 let miss = missing(snap, openURLs: ["https://docs.google.com/d/1"], openFiles: [])
+check(worthReopening(exists: true, folder: false, package: false) && worthReopening(exists: true, folder: true, package: true), "files and document packages reopen")
+check(!worthReopening(exists: true, folder: true, package: false) && !worthReopening(exists: false, folder: false, package: false), "a terminal's folder or a missing file does not")
 check(miss.tabs.map(\.title) == ["Data"] && miss.files == ["/a.pdf"], "reopens only what is closed")
 do {
     let list = defaultDistractions + ["Steam"]
@@ -339,6 +341,37 @@ do {
     check(csvForgetting("Write report", in: csv) == "finished_at,minutes,task\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\n", "history log forgets the task")
     check(csvForgetting("Emails, \"urgent\"", in: csv).split(separator: "\n").count == 3 && csvForgetting("task", in: csv) == csv, "quoted names, and the heading stays")
 }
+// Renaming
+do {
+    check(newTaskName("  HubSpot research \n", from: "Hotspot") == "HubSpot research" && newTaskName("   ", from: "A") == nil && newTaskName("A ", from: "A") == nil, "names are trimmed; empty or unchanged cancels")
+    check(newTaskName("hubspot", from: "HubSpot") == "hubspot" && newTaskName("Write report 20m", from: "A") == "Write report 20m" && newTaskName("a\nb", from: "") == "a b", "a case fix counts, a time stays text, one line")
+    let all = [ses("Learning about Hotspot", 25, 30, .done, parked: ["Pay bill"]), ses("Emails", 15, 15, .done, 1), ses("learning about hotspot ", 25, 20, .stopped, 2, snap: snap), ses("Hotspot notes", 25, 30, .done, 3)]
+    let moved = renaming("Learning about Hotspot", to: "Learning about HubSpot", in: all)
+    check(moved.map(\.task) == ["Learning about HubSpot", "Emails", "Learning about HubSpot", "Hotspot notes"], "every session of that name, nothing else")
+    check(moved.map(\.snapshot) == all.map(\.snapshot) && moved.map(\.parked) == all.map(\.parked) && moved.map(\.id) == all.map(\.id) && moved.map(\.spent) == all.map(\.spent), "snapshots, parked notes and minutes untouched")
+    let merge = [ses("HubSpot calls", 20, 20, .done), ses("Hotspot calls", 20, 22, .done, 1), ses("Hotspot calls", 20, 24, .done, 2)]
+    check(usualMinutes(for: "HubSpot calls", in: merge, now: day0) == nil && usualMinutes(for: "HubSpot calls", in: renaming("hotspot calls", to: "HubSpot calls", in: merge), now: day0)?.count == 3, "an existing name merges, so estimates count both")
+    let csv = "finished_at,minutes,task\n2026-01-01T10:00:00Z,25,\"Write report\"\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\nodd line\n2026-01-02T10:00:00Z,30,\"write report \"\n"
+    let out = csvRenaming("Write report", to: "Q3 \"final\", v2", in: csv)
+    check(out == "finished_at,minutes,task\n2026-01-01T10:00:00Z,25,\"Q3 \"\"final\"\", v2\"\n2026-01-01T11:00:00Z,15,\"Emails, \"\"urgent\"\"\"\nodd line\n2026-01-02T10:00:00Z,30,\"Q3 \"\"final\"\", v2\"\n", "history log renames, quoted right")
+    check(csvRenaming("Emails, \"urgent\"", to: "Mail", in: csv).contains("15,\"Mail\"\nodd line") && csvRenaming("task", to: "X", in: csv) == csv && csvRenaming("Nope", to: "X", in: csv) == csv, "quoted names, the heading and other rows stay")
+    check(csvRenaming("A", to: "B", in: "finished_at,minutes,task\n1,2,\"A\"") == "finished_at,minutes,task\n1,2,\"B\"", "no newline at the end stays so")
+    // The waiting task's row, renamed the same way, can still be taken back.
+    let row = "2026-01-03T10:00:00Z,12,\(csvField("Write report"))\n"
+    check(csvDroppingLast(csvRenaming("Write report", to: "HubSpot", in: row), from: csvRenaming("Write report", to: "HubSpot", in: csv + row)) == csvRenaming("Write report", to: "HubSpot", in: csv), "a renamed break row is still taken back")
+    check(recentsRenaming("Hotspot", to: "HubSpot", in: ["25\tHotspot", "15\tEmails", "20\tHubSpot", "10\thotspot"]) == ["25\tHubSpot", "15\tEmails"], "Start Again renamed, the name once")
+    check(recentsRenaming("Hotspot", to: "Emails", in: ["15\tEmails", "25\tHotspot"]) == ["15\tEmails"] && recentsRenaming("X", to: "Y", in: ["5\tA"]) == ["5\tA"], "merging keeps the newest, others stay")
+    check(linkGate("rename", trusted: true) == .act && linkGate("rename", trusted: false) == .ignore, "renaming by link needs the token")
+    check(needsConfirm(.rename("HubSpot"), active: true), "a sentence without the token asks before renaming")
+}
+say("Rename this to HubSpot outreach", .rename("HubSpot outreach")); say("Rename the task to HubSpot", .rename("HubSpot")); say("rename it to hubspot", .rename("Hubspot"), active: false)
+say("Can you rename my task to HubSpot, please?", .rename("HubSpot")); say("Call it HubSpot", .rename("HubSpot")); say("Call this task HubSpot research", .rename("HubSpot research"))
+say("Change the name to HubSpot", .rename("HubSpot")); say("Change the name of this task to HubSpot", .rename("HubSpot")); say("Change my task's name to HubSpot", .rename("HubSpot"))
+say("Change the task name to “HubSpot”.", .rename("HubSpot")); say("Rename this to Write report 20 minutes", .rename("Write report 20 minutes"))
+say("Change it to 20 minutes", .setTotal(20)); say("Call it done", .done); say("Rename the files", .start(task: "Rename the files", minutes: nil), active: false)
+say("Call the bank", .start(task: "Call the bank", minutes: nil)); say("Call the bank", .start(task: "Call the bank", minutes: nil), active: false)
+say("Call mom for 10 minutes", .start(task: "Call mom", minutes: 10), active: false)
+check(renameRequest("Call it 20 minutes") == nil && renameRequest("Call it a day") == nil && renameRequest("Change the name to") == nil, "a time or a figure of speech is no name")
 // Focus mode: tab limits
 do {
     var three = TabLimit(most: 3)
@@ -572,5 +605,64 @@ do {
     check(csvDroppingLast(row, from: head + row) == head, "the row just written goes")
     check(csvDroppingLast(row, from: head + row + "2026-01-01T10:01:00Z,5,\"B\"\n") == nil, "not if something came after")
     check(csvDroppingLast(row, from: head + "x" + row) == nil && csvDroppingLast("", from: head) == nil, "only a whole row")
+}
+
+// A break is a pause: its task comes back with the time it had left
+do {
+    // 15 minutes into 30, a 5 minute break; the check 3 minutes in.
+    var c = TimerCore(); c.start(task: "Write", seconds: 1800, now: t0)
+    let b1 = BreakFrom(task: "Write", at: at(900), spent: c.elapsed(now: at(900)), row: nil, left: c.remaining(now: at(900)), total: c.total)
+    guard let r = resumeAfterBreak(b1, now: at(1080)) else { check(false, "a break with time left resumes"); exit(1) }
+    check(r.core.task == "Write" && r.core.kind == .focus && r.core.phase == .running && r.core.remaining(now: at(1080)) == 900, "the same task, at once, with exactly the time left")
+    check(r.core.total == 1800 && r.core.fractionLeft(now: at(1080)) == 0.5 && r.core.elapsed(now: at(1080)) == 900 && r.carried == 0, "the ring goes on from where it was")
+    check(resumeAfterBreak(b1, now: at(900 + 86400))?.core.remaining(now: at(900 + 86400)) == 900, "however long the break was")
+    check(focusWanted(r.core, now: at(1081)), "Focus mode comes back")
+    check(breakMinutes(afterFocus: r.core.elapsed(now: at(1080)) + r.carried, sessionsToday: 1) == 5, "the next break counts the focus time so far")
+    // A second break, 10 minutes later, and the end.
+    let b2 = BreakFrom(task: "Write", at: at(1680), spent: r.core.elapsed(now: at(1680)) + r.carried, row: nil, left: r.core.remaining(now: at(1680)), total: r.core.total)
+    let r2 = resumeAfterBreak(b2, now: at(2000))!
+    check(r2.core.remaining(now: at(2000)) == 300 && r2.core.elapsed(now: at(2000)) == 1500, "several breaks in one task")
+    var end = r2.core; _ = end.tick(now: at(2300))
+    check(end.elapsed(now: at(2300)) == 1800, "at the end the timer holds all the focus time, once")
+    check(endWarningDue(before: 61, now: 60, total: r2.core.total, handled: []) == 60, "the 1 minute warning after a resume")
+    // Paused before the break, and focus time carried from an earlier carry on at time's up.
+    var p = TimerCore(); p.start(task: "P", seconds: 600, now: t0); p.pause(now: at(100))
+    let bp = BreakFrom(task: "P", at: at(200), spent: p.elapsed(now: at(200)) + 300, row: nil, left: p.remaining(now: at(200)), total: p.total)
+    let rp = resumeAfterBreak(bp, now: at(500))!
+    check(rp.core.phase == .running && rp.core.remaining(now: at(500)) == 500 && rp.carried == 300, "paused before the break: resumes running, carried time kept")
+    // No time left: the break came at time's up.
+    check(resumeAfterBreak(BreakFrom(task: "A", at: t0, spent: 600, row: nil, left: 0, total: 600), now: at(60)) == nil, "time's up: nothing to resume")
+    check(resumeAfterBreak(BreakFrom(task: "A", at: t0, spent: 600, row: nil), now: at(60)) == nil, "a break saved before this: nothing to resume")
+    let saved = try! JSONEncoder().encode(b1)
+    check((try? JSONDecoder().decode(BreakFrom.self, from: saved)) == b1, "the waiting task survives a relaunch")
+    check((try? JSONDecoder().decode(BreakFrom.self, from: Data(#"{"task":"A","at":0,"spent":60}"#.utf8)))?.hasTimeLeft == false, "an older saved break still reads")
+
+    // The memory: one session, planned unchanged, spent counted once, rested during the break.
+    var s = Session(task: "Write", started: t0, planned: 30)
+    s = closeSession(s, .rested, spent: Int((b1.focused / 60).rounded()), at: at(900))
+    check(s.outcome == .rested && s.spent == 15, "rested during the break, with the time so far")
+    s = reopenSession(s, more: 0, unspent: Int((b1.focused / 60).rounded()))
+    check(s.outcome == .open && s.planned == 30 && s.spent == 0 && s.ended == nil, "back: the same session, planned unchanged")
+    check(s.spent + Int((r.core.elapsed(now: at(1200)) / 60).rounded()) == 17, "the recap counts the time before and after once")
+    s = closeSession(s, .rested, spent: Int((b2.focused / 60).rounded()), at: at(1680))
+    s = reopenSession(s, more: 0, unspent: Int((b2.focused / 60).rounded()))
+    s = closeSession(s, .done, spent: Int((end.elapsed(now: at(2300)) / 60).rounded()), at: at(2300))
+    check(s.outcome == .done && s.spent == 30 && s.planned == 30, "done: 30 of 30 minutes, after two breaks")
+    // From time's up, carried on within two minutes: planned grows, spent stays.
+    var u = closeSession(Session(task: "A", started: t0, planned: 10), .done, spent: 10, at: at(600))
+    u = reopenSession(u, more: 10, unspent: 0)
+    check(u.planned == 20 && u.spent == 10 && u.outcome == .open, "carry on from time's up: 10 more planned")
+
+    // history.csv: the row written at the break goes back, so the task ends with one row of all its minutes.
+    let head = "finished_at,minutes,task\n", row = "2026-01-01T10:15:00Z,15,\"Write\"\n", last = "2026-01-01T10:38:00Z,30,\"Write\"\n"
+    check(csvDroppingLast(row, from: head + row).map { $0 + last } == head + last, "one row, with the full minutes")
+
+    // Assistants see the waiting task.
+    var br = TimerCore(); br.start(task: "Break", seconds: 300, kind: .rest, now: t0)
+    let st = StateFile(timer: br, waitingTask: "Write", waitingLeft: 900)
+    check(encodeState(st).flatMap(decodeState) == st, "state.json keeps the waiting task and its time left")
+    check(noOpReason("resume", br, waiting: "Write", now: t0) == nil && noOpReason("resume", br, now: t0) != nil, "resume during a break goes back to the task")
+    check(waitingText("Write", left: 900).contains("15:00 left") && waitingText("Write", left: nil).contains("10 min"), "the waiting task in words")
+    say("Back to the task", .resume); say("End the break", .done); say("Done", .done)
 }
 print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)

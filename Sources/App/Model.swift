@@ -7,9 +7,6 @@ struct Ask {
     let answer: (Bool) -> Void
 }
 
-/// The focus task a break followed: its name, when the break began, the time it had, and its history row if one was written.
-struct BreakFrom: Codable, Equatable { var task: String; var at: Date; var spent: TimeInterval; var row: String? }
-
 @MainActor
 final class Model: ObservableObject {
     static let presets: [(min: Int, hint: String)] = [
@@ -23,6 +20,11 @@ final class Model: ObservableObject {
     @Published var setup = false { didSet { if setup != oldValue { onLayout?() } } }
     @Published var talk: String? { didSet { if (talk == nil) != (oldValue == nil) { onLayout?() } } }   // text of the listening bubble
     @Published var ask: Ask? { didSet { if (ask == nil) != (oldValue == nil) { onLayout?() } } }      // a question in the bubble
+    /// The rename bubble at the ring: the name being typed, nil when it is closed.
+    @Published var renaming: String? { didSet { if (renaming == nil) != (oldValue == nil) { onLayout?() } } }
+    /// Opens the rename bubble for the task on now, and closes it: true to save, false to cancel.
+    var renameOpen: (() -> Void)?
+    var renameDone: ((Bool) -> Void)?
     @Published var talkLive = false
     @Published var talkIcon = "mic.fill"
     /// What clicking the bubble does while it shows this text (an agent's bubble brings its terminal forward).
@@ -45,18 +47,25 @@ final class Model: ObservableObject {
     @Published var nudgeName = 0
     @Published private(set) var lastMinutes: Int
     @Published private(set) var sessionsToday = 0
-    /// Set during a break that followed a focus task: "Back to task".
+    /// Set during a break that followed a focus task: the task waiting behind it.
     @Published private(set) var breakFrom: BreakFrom? { didSet { defaults.set(breakFrom.flatMap { try? JSONEncoder().encode($0) }, forKey: "breakFrom") } }
-    /// Focus time from before the break of a session carried on with "Back to task", so its history row covers both.
+    /// Focus time of the session that the timer does not hold: from before the break of a task carried on from time's up,
+    /// so its history row covers both. After a break with time left the timer itself holds the time before.
     private var carried: TimeInterval = 0 { didSet { defaults.set(carried, forKey: "focusCarried") } }
     private var lockWanted = false
+    /// Minutes the memory takes back off the session, when launch found a long finished break and took its task up again, paused.
+    private(set) var reopenedAtLaunch: Int?
 
     var onLayout: (() -> Void)?      // panel size may have changed
     /// Memory hooks: a focus task began, ended (how, minutes spent), or was paused or resumed.
     var onFocusStart: ((String, Int) -> Void)?
     var onFocusEnd: ((Outcome, Int) -> Void)?
-    /// "Back to task" soon after a break began: the session that ended carries on, with these minutes more planned.
-    var onFocusReopen: ((Int) -> Void)?
+    /// The session the break closed carries on: minutes more planned, and minutes taken back because the timer holds them again.
+    var onFocusReopen: ((Int, Int) -> Void)?
+    /// Finished from its break: the session the break closed counts as done.
+    var onWaitingDone: ((String) -> Void)?
+    /// A break taken at time's up has ended: offer 10 more minutes on its task.
+    var onCarryOnOffer: ((BreakFrom) -> Void)?
     var onPauseChange: ((Bool) -> Void)?
     /// How long tasks like this one usually take, from memory.
     var usualFor: ((String) -> Usual?)?
@@ -88,14 +97,29 @@ final class Model: ObservableObject {
         if let data = defaults.data(forKey: "state"), let saved = try? JSONDecoder().decode(TimerCore.self, from: data) {
             core = saved
             if core.kind == .focus { lastTask = core.task }
-            // A timer that ended long before this launch is history, not an alarm.
+            if core.kind == .rest, core.phase != .idle, let d = defaults.data(forKey: "breakFrom") { breakFrom = try? JSONDecoder().decode(BreakFrom.self, from: d) }
+            if core.kind == .focus, core.phase != .idle { carried = defaults.double(forKey: "focusCarried") }
+            // A timer that ended long before this launch is history, not an alarm. A task waiting behind a break is not:
+            // it comes back paused, with the time it had left. (Observers do not run in init, so this saves by hand.)
             if core.phase != .paused, let end = core.endDate, Date().timeIntervalSince(end) > 600 {
-                draft = lastTask
-                core.reset()
+                if let b = breakFrom, let r = resumeAfterBreak(b, now: Date()) {
+                    core = r.core
+                    core.pause(now: Date())
+                    carried = r.carried
+                    lastTask = b.task
+                    if let row = b.row { _ = takeBack(row) }
+                    reopenedAtLaunch = Int((b.focused / 60).rounded())
+                    defaults.set(carried, forKey: "focusCarried")
+                    persist()
+                } else {
+                    draft = breakFrom?.task ?? lastTask
+                    core.reset()
+                    carried = 0
+                }
+                breakFrom = nil
+                defaults.removeObject(forKey: "breakFrom")
             } else if core.phase == .finished { ringStart = Date() }
         }
-        if core.kind == .rest, core.phase != .idle, let d = defaults.data(forKey: "breakFrom") { breakFrom = try? JSONDecoder().decode(BreakFrom.self, from: d) }
-        if core.kind == .focus, core.phase != .idle { carried = defaults.double(forKey: "focusCarried") }
         lockWanted = focusWanted(core, now: Date())
         syncTimer()
         syncDial()
@@ -169,25 +193,60 @@ final class Model: ObservableObject {
         onFocusStart?(task, minutes)
     }
 
+    /// A break, like a pause: the focus task waits behind it with the time it had left.
     func startBreak(minutes: Int? = nil) {
-        let m = minutes ?? suggestedBreak
-        let from = core.phase != .idle && core.kind == .focus ? core.task : nil, spent = core.elapsed(now: Date()) + carried
-        endFocus(core.phase == .finished ? .done : .rested)
+        let now = Date(), m = minutes ?? suggestedBreak, c = core
+        let from = c.phase != .idle && c.kind == .focus ? c.task : nil, spent = c.elapsed(now: now) + carried
+        let left = c.phase == .finished ? 0 : c.remaining(now: now)
+        endFocus(c.phase == .finished ? .done : .rested, now: now)
         let row = logFocus()
         carried = 0
-        change { $0.start(task: "Break", seconds: Double(m * 60), kind: .rest, now: Date()) }
-        breakFrom = from.map { BreakFrom(task: $0, at: Date(), spent: spent, row: row) }
+        // Set first, so everything told of the change already sees the waiting task.
+        breakFrom = from.map { BreakFrom(task: $0, at: now, spent: spent, row: row, left: left, total: c.total) }
+        change { $0.start(task: "Break", seconds: Double(m * 60), kind: .rest, now: now) }
     }
 
-    /// From a break taken by mistake: the task it followed, for 10 minutes more, Focus mode coming back as it was.
-    /// Within two minutes of the break starting it is the same session, so it is counted once, with its time added up.
+    /// The task behind the break on now, if any.
+    var waiting: BreakFrom? { isRest && core.phase != .idle ? breakFrom : nil }
+
+    /// The task on now, as renaming means it: running, paused, at time's up, or waiting behind a break.
+    var taskOn: String? { !isRest && core.phase != .idle ? core.task : waiting?.task }
+
+    /// Ends the break and goes back to its task. With time left: the same session at once, exactly as it was.
+    /// From time's up: 10 minutes more.
     func backToTask() {
-        guard isRest, core.phase != .idle, let b = breakFrom else { return }
+        guard let b = waiting else { return }
+        if !takeUp(b) { carryOn(b) }
+    }
+
+    /// The task a break with time left interrupted, running again with that time, Focus mode locked as it was.
+    /// Its history row is taken back, so the session gets one row, with all its minutes, when it really ends.
+    private func takeUp(_ b: BreakFrom) -> Bool {
+        guard let r = resumeAfterBreak(b, now: Date()) else { return false }
+        if let row = b.row { _ = takeBack(row) }
+        carried = r.carried
+        lastTask = b.task
+        change { $0 = r.core }
+        onFocusReopen?(0, Int((b.focused / 60).rounded()))
+        return true
+    }
+
+    /// 10 more minutes on the task a break at its time's up followed, from the break or from the question after it.
+    /// Within two minutes of the break starting it is the same session, so it is counted once, with its time added up.
+    func carryOn(_ b: BreakFrom) {
+        guard core.phase == .idle || waiting == b else { return }
         let same = Date().timeIntervalSince(b.at) < reopenWindow
         if same { carried = b.row.map { takeBack($0) ? b.spent : 0 } ?? b.spent }
         lastTask = b.task
         change { $0.start(task: b.task, seconds: 600, now: Date()) }
-        if same { onFocusReopen?(10) } else { onFocusStart?(b.task, 10) }
+        if same { onFocusReopen?(10, 0) } else { onFocusStart?(b.task, 10) }
+    }
+
+    /// From a break: the task behind it is finished, as the break recorded it.
+    func finishWaiting() {
+        guard let b = waiting else { return }
+        change { $0.reset() }
+        onWaitingDone?(b.task)
     }
 
     func togglePause() {
@@ -213,14 +272,24 @@ final class Model: ObservableObject {
     func shorten() { change { $0.shorten(now: Date()) } }
     /// Minutes the minus button would take off right now.
     var shortenMinutes: Int? { core.shortenStep(now: now).map { Int($0 / 60) } }
-    func done() { endFocus(.done); logFocus(); change { $0.reset() } }
+    /// Done with the task, or with the break. A break never throws its task away: with time left it goes back to it,
+    /// and from time's up it ends and offers 10 minutes more.
+    func done() {
+        if let b = waiting {
+            if takeUp(b) { return }
+            change { $0.reset() }
+            onCarryOnOffer?(b)
+            return
+        }
+        endFocus(.done); logFocus(); change { $0.reset() }
+    }
     func cancel() { endFocus(.stopped); draft = lastTask; change { $0.reset() } }
 
     /// Tells memory that the focus task in progress is over, and how.
-    private func endFocus(_ how: Outcome) {
+    private func endFocus(_ how: Outcome, now: Date = Date()) {
         guard core.phase != .idle, core.kind == .focus else { return }
         // Moving on after the alarm counts as finished.
-        onFocusEnd?(how == .switched && core.phase == .finished ? .done : how, Int((core.elapsed(now: Date()) / 60).rounded()))
+        onFocusEnd?(how == .switched && core.phase == .finished ? .done : how, Int((core.elapsed(now: now) / 60).rounded()))
     }
     func backToWork() { draft = lastTask; change { $0.reset() }; setup = true }
 
@@ -315,6 +384,25 @@ final class Model: ObservableObject {
         if let csv = try? String(contentsOf: Self.historyURL, encoding: .utf8) {
             try? csvForgetting(task, in: csv).write(to: Self.historyURL, atomically: true, encoding: .utf8)
         }
+    }
+
+    /// Renames a task in everything kept here: the timer (only its name: same time, session, alarm and warnings), the task
+    /// waiting behind a break and the history row it may take back, the last task, Start Again, the entry box and history.csv.
+    func rename(_ old: String, to new: String) {
+        var logged = true      // the log holds the new name, so the waiting task's row follows it
+        if let csv = try? String(contentsOf: Self.historyURL, encoding: .utf8) {
+            let out = csvRenaming(old, to: new, in: csv)
+            if out != csv { logged = (try? out.write(to: Self.historyURL, atomically: true, encoding: .utf8)) != nil }
+        }
+        if !isRest, core.phase != .idle, sameTaskName(core.task, old) { core.task = new; persist() }
+        if var b = breakFrom, sameTaskName(b.task, old) {
+            b.task = new
+            if logged { b.row = b.row.map { csvRenaming(old, to: new, in: $0) } }
+            breakFrom = b
+        }
+        if sameTaskName(lastTask, old) { lastTask = new }
+        if sameTaskName(draft, old) { draft = new }
+        defaults.set(recentsRenaming(old, to: new, in: recents), forKey: "recents")
     }
 
     /// The Later list, Start Again, the history log and the agents' log and questions, all gone. The timer itself is left alone.

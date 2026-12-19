@@ -14,6 +14,7 @@ final class Prefs: ObservableObject {
     var recentTasks: () -> [String] = { [] }
     var hasSessions: () -> Bool = { false }
     var forget: (String) -> Void = { _ in }
+    var rename: (String, String) -> Void = { _, _ in }      // a task, its new name
     var clearAll: () -> Void = {}
 
     init(_ d: UserDefaults, model: Model) { self.d = d; self.model = model }
@@ -335,6 +336,8 @@ private struct WordList: View {
 private struct MemoryPane: View {
     @ObservedObject var p: Prefs
     @State private var forgetting = ""
+    @State private var renamingTask = ""
+    @State private var newName = ""
     var body: some View {
         let names = p.recentTasks()
         Form {
@@ -363,7 +366,17 @@ private struct MemoryPane: View {
             } footer: {
                 note("Three minutes on one of these, or five in an app the task does not use, and the ring asks if you are still on it. A site matches by its address (subdomains included), an app by its exact name. Nothing is blocked.")
             }
-            Section("Forget") {
+            Section("Rename and forget") {
+                HStack {
+                    Picker("Rename a task", selection: $renamingTask) {
+                        Text("Choose…").tag("")
+                        ForEach(names, id: \.self) { Text($0).tag($0) }
+                    }
+                    .onChange(of: renamingTask) { _, t in newName = t }
+                    TextField("New name", text: $newName, prompt: Text("New name")).labelsHidden().frame(width: 140)
+                        .onSubmit(renameTask)
+                    Button("Rename", action: renameTask).disabled(renamingTask.isEmpty || newTaskName(newName, from: renamingTask) == nil)
+                }
                 HStack {
                     Picker("Forget a task", selection: $forgetting) {
                         Text("Choose…").tag("")
@@ -372,11 +385,16 @@ private struct MemoryPane: View {
                     Button("Forget…") { p.forget(forgetting); forgetting = ""; p.refresh() }.disabled(forgetting.isEmpty)
                 }
                 Button("Clear All Memory…", role: .destructive) { p.clearAll(); p.refresh() }
-                note("Both ask first, and neither can be undone.")
+                note("Renaming covers every session of the task, its history and Start Again; a name you already use merges the two. Forget and Clear All ask first, and neither can be undone.")
             }
         }
         .formStyle(.grouped)
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in p.refresh() }
+    }
+
+    private func renameTask() {
+        guard !renamingTask.isEmpty, newTaskName(newName, from: renamingTask) != nil else { return }
+        p.rename(renamingTask, newName); renamingTask = ""; newName = ""; p.refresh()
     }
 }
 

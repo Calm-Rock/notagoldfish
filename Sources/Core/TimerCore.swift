@@ -162,8 +162,29 @@ func endWarningDue(before: TimeInterval, now: TimeInterval, total: TimeInterval,
 
 func endWarningText(_ p: Int) -> String { p >= 60 ? "\(p / 60) minute\(p >= 120 ? "s" : "") left. Need more?" : "\(p) seconds left. Need more?" }
 
-/// "Back to task" this soon after a break began carries on the same session instead of starting a new one.
+/// "Back to task" this soon after a break taken at time's up carries on the same session instead of starting a new one.
 let reopenWindow: TimeInterval = 120
+
+/// The focus task a break followed: its name, when the break began, its focus time (what the timer held plus `carried`),
+/// its history row if one was written, and the time it had left and its total. No time left: the break came at its time's up.
+struct BreakFrom: Codable, Equatable {
+    var task: String; var at: Date; var spent: TimeInterval; var row: String?
+    var left: TimeInterval? = nil, total: TimeInterval? = nil
+    var hasTimeLeft: Bool { (left ?? 0) >= 1 }
+    /// The focus time the timer itself held when the break began.
+    var focused: TimeInterval { max(0, (total ?? 0) - (left ?? 0)) }
+}
+
+/// What the timer becomes when a break taken with time left ends: the same task and total, running from now with exactly
+/// the time it had left, so the ring goes on from where it was and its elapsed time is the focus time from before the break.
+/// `carried` is the session's focus time that is not in the timer (from an earlier carry on at time's up). Nil without time left.
+func resumeAfterBreak(_ b: BreakFrom, now: Date) -> (core: TimerCore, carried: TimeInterval)? {
+    guard b.hasTimeLeft, let left = b.left else { return nil }
+    var c = TimerCore()
+    c.start(task: b.task, seconds: left, now: now)
+    c.total = max(b.total ?? left, left)
+    return (c, max(0, b.spent - (c.total - left)))
+}
 
 func csvField(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
 

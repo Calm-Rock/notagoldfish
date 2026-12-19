@@ -61,8 +61,11 @@ final class Companion {
         model.rankedNames = { [weak self] in self?.rankedNames ?? [] }
         model.onFocusStart = { [weak self] t, m in self?.began(t, minutes: m) }
         model.onFocusEnd = { [weak self] how, spent in self?.ended(how, spent: spent) }
-        model.onFocusReopen = { [weak self] m in self?.reopened(minutes: m) }
+        model.onFocusReopen = { [weak self] more, unspent in self?.reopened(more: more, unspent: unspent) }
+        model.onWaitingDone = { [weak self] task in self?.finishedFromBreak(task) }
         model.onPauseChange = { [weak self] paused in self?.paused(paused) }
+        // Launch found a long finished break and took its task up again, paused: its session carries on.
+        if let unspent = model.reopenedAtLaunch { reopened(more: 0, unspent: unspent) }
         tick = Timer.scheduledTimer(withTimeInterval: min(5, max(1, 5 * scale * 4)), repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.every5s() } }
         if let app = NSWorkspace.shared.frontmostApplication { activated(app) }
     }
@@ -100,9 +103,8 @@ final class Companion {
     private func ended(_ how: Outcome, spent: Int) {
         guard let i = current, sessions.indices.contains(i) else { return }
         noteFront()
-        sessions[i].outcome = how
-        sessions[i].spent += spent          // more than 0 before only for a session carried on with "Back to task"
-        sessions[i].ended = Date()
+        // Spent is more than 0 before only for a session carried on from time's up: the timer never holds that time.
+        sessions[i] = closeSession(sessions[i], how, spent: spent, at: Date())
         sessions[i].snapshot = snapshot()
         closeDrift()
         current = nil
@@ -114,18 +116,25 @@ final class Companion {
         }
     }
 
-    /// "Back to task" just after a break began: the session that ended carries on, so it is counted once and its
-    /// planned and spent minutes simply grow. Anything else starts a new one.
-    private func reopened(minutes: Int) {
+    /// The task a break closed carries on: the same session, counted once. After a break with time left, planned stays and
+    /// the minutes from before the break come off spent, as the timer holds them again (so they are added once, at the end).
+    /// From time's up, planned grows by `more`. If that session is gone, a new one starts.
+    private func reopened(more: Int, unspent: Int) {
         guard current == nil, let i = sessions.indices.last, sessions[i].task == model.core.task, sessions[i].outcome != .open else {
-            began(model.core.task, minutes: minutes); return
+            began(model.core.task, minutes: more > 0 ? more : max(1, Int((model.core.total / 60).rounded()))); return
         }
-        sessions[i].outcome = .open
-        sessions[i].ended = nil
-        sessions[i].planned += minutes
+        sessions[i] = reopenSession(sessions[i], more: more, unspent: unspent)
         current = i
         drift = nil
         if let app = NSWorkspace.shared.frontmostApplication, app != .current { front = (app.bundleIdentifier ?? "", Date()) }
+        save()
+        if more == 0, model.core.phase == .running { paused(false) }      // like a pause: bring back what the break closed
+    }
+
+    /// "Finish <task>" from its break: the session the break closed counts as done.
+    private func finishedFromBreak(_ task: String) {
+        guard current == nil, let i = sessions.indices.last, sessions[i].task == task, sessions[i].outcome == .rested else { return }
+        sessions[i].outcome = .done
         save()
     }
 
@@ -243,7 +252,8 @@ final class Companion {
 
     func todayRecap() -> Recap {
         var all = sessions
-        if let i = current { all[i].spent += Int((model.core.elapsed(now: Date()) / 60).rounded()) }    // the task on now counts too
+        // The task on now counts too. Its session holds only what the timer does not (see reopened), so nothing counts twice.
+        if let i = current { all[i].spent += Int((model.core.elapsed(now: Date()) / 60).rounded()) }
         return recap(all, day: Date())
     }
 
@@ -314,6 +324,14 @@ final class Companion {
         if current == nil { usage = [:]; early = [:]; drift = nil }
         save()
         store.rewriteBackup(sessions)
+    }
+
+    /// Every session of this task under the new name, the open one too; what they had open and parked stays.
+    /// Saved like any other change, so the backup follows its usual daily rule.
+    func rename(_ task: String, to new: String) {
+        let before = sessions
+        sessions = renaming(task, to: new, in: sessions)
+        if sessions != before { save() }
     }
 
     /// Everything remembered, and every copy of it. The timer keeps running, unrecorded.

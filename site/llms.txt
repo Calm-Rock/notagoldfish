@@ -29,7 +29,7 @@
 
 ## MCP server
 
-`/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp` (stdio), 20 tools: get_status, start_task, pause, resume, finish_task, cancel_task, take_break, add_time, remove_time, park_thought, list_parked, today_recap, weekly_insights, where_was_i, usual_time, history, open_insights, ask_human, check_replies, agents_status.
+`/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp` (stdio), 21 tools: get_status, start_task, pause, resume, finish_task, cancel_task, take_break, add_time, remove_time, park_thought, list_parked, today_recap, weekly_insights, where_was_i, usual_time, history, open_insights, rename_task, ask_human, check_replies, agents_status.
 
     claude mcp add notagoldfish -- "/Applications/Not A Goldfish.app/Contents/MacOS/goldfish-mcp"
 

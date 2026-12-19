@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var desk: AgentDesk!
     private var focusTaskOn = false, endTurn = 0, pendingBreak: Int?     // a focus task was on; the break card still to show
     private var warnLeft: TimeInterval = 0, warned: Set<Int> = [], warnTask = "", warnAsk: Int?, tink: NSSound?    // the warnings before zero
+    private var renameFrom: String?      // the task the rename bubble is for
     private let testSuite = ProcessInfo.processInfo.environment["ONETASK_SUITE"]
     /// This install's secret. A onetask:// link that carries it (t=...) is trusted; any other could come from a web page.
     private lazy var token = ensureToken(in: Model.dataDir)
@@ -70,6 +71,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.say(message, icon: "lock.fill")
         }
         model.onChange = { [weak self] in self?.timerChanged() }
+        model.renameOpen = { [weak self] in self?.openRename() }
+        model.renameDone = { [weak self] save in self?.closeRename(save: save) }
+        // A break taken at time's up has ended: carry on? No answer means done.
+        model.onCarryOnOffer = { [weak self] b in
+            guard let self else { return }
+            self.ask("Carry on with \(self.short(b.task))?", yes: "10 min", no: "I'm done") { [weak self] in self?.model.carryOn(b) }
+        }
         companion = Companion(model: model) { [weak self] message, icon in
             guard let self, !self.talking, !self.model.setup else { return }
             self.say(message, icon: icon)
@@ -98,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prefs.recentTasks = { [weak self] in self?.companion.recentTasks ?? [] }
         prefs.hasSessions = { [weak self] in self?.companion.hasSessions ?? false }
         prefs.forget = { [weak self] task in self?.forget(task) }
+        prefs.rename = { [weak self] task, name in self?.rename(task, to: name) }
         prefs.clearAll = { [weak self] in self?.clearAllMemory() }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -215,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// ask_human: "notagoldfish: Deploy to staging?" with Dismiss and Approve. Unanswered, it stays for the break card.
     private func askHuman(_ q: Question) {
-        guard !talking, !model.setup else { return }
+        guard !talking, !model.setup, model.renaming == nil else { return }
         askTurn += 1
         let mine = askTurn
         model.ask = Ask(text: "\(q.name): \(q.text)", yes: "Approve", no: "Dismiss") { [weak self] ok in
@@ -235,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func warnIfDue() {
         let c = model.core, left = c.remaining(now: Date()), before = warnLeft
         guard c.phase == .running, c.kind == .focus, model.defaults.object(forKey: "warnBeforeEnd") as? Bool ?? true else { noteLeft(left); return }
-        guard !talking, !model.setup, model.ask == nil || warningOpen else { return }      // still counts as before, so it comes later
+        guard !talking, !model.setup, model.renaming == nil, model.ask == nil || warningOpen else { return }      // still counts as before, so it comes later
         noteLeft(left)
         guard let due = endWarningDue(before: before, now: left, total: c.total, handled: warned) else { return }
         warned.insert(due)
@@ -298,8 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The timer as it stands, for the MCP server and anything else on this Mac that wants to read it.
     /// It also says whether assistants may see tabs and files. Rewritten whole each time, atomically; nothing in it is only here.
     private func writeState() {
+        let w = model.waiting
         let state = StateFile(timer: model.core, shareDetails: model.defaults.bool(forKey: Self.shareKey),
-                              blockStart: desk?.blockStart, withYou: desk?.marked ?? [])
+                              blockStart: desk?.blockStart, withYou: desk?.marked ?? [],
+                              waitingTask: w?.task, waitingLeft: w?.hasTimeLeft == true ? w?.left : nil)
         try? encodeState(state)?.write(to: Model.dataDir.appendingPathComponent("state.json"), options: .atomic)
     }
 
@@ -329,6 +340,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ask(on ? "Switch to \(short(task))?" : "Start \(short(task))?", yes: on ? "Switch" : "Start", no: on ? "Keep" : "No") { [weak self] in self?.carryOut(c) }
         case .later(let note):
             ask("Save for later: \(short(note))?", yes: "Save", no: "Skip") { [weak self] in self?.carryOut(c) }
+        case .rename(let name):
+            guard let old = model.taskOn else { carryOut(c); return }
+            ask("Rename \(short(old)) to \(short(name))?", yes: "Rename", no: "Keep") { [weak self] in self?.carryOut(c) }
         default: carryOut(c)
         }
     }
@@ -347,6 +361,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         companion.forget(task)
         model.forget(task: task)
         if let t = model.defaults.string(forKey: "tomorrowTask"), sameTaskName(t, task) { model.defaults.removeObject(forKey: "tomorrowTask") }
+    }
+
+    // MARK: Renaming
+
+    /// Renames a task everywhere it is kept: the memory, the history log, Start Again, tomorrow's task, the timer and the
+    /// task behind a break, Focus mode's block, the agents' block and state.json. False when the name is empty or unchanged.
+    @discardableResult
+    private func rename(_ old: String, to typed: String) -> Bool {
+        guard let new = newTaskName(typed, from: old) else { return false }
+        if sameTaskName(warnTask, old) { warnTask = new }      // the same task: its warnings stay as they were
+        companion.rename(old, to: new)
+        model.rename(old, to: new)
+        focus.renamed(old, to: new)
+        desk.renamed(old, to: new)
+        if let t = model.defaults.string(forKey: "tomorrowTask"), sameTaskName(t, old) { model.defaults.set(new, forKey: "tomorrowTask") }
+        writeState(); updateStatus()
+        return true
+    }
+
+    /// The bubble at the ring. The panel takes keys without bringing the app forward, as the task box does.
+    private func openRename() {
+        guard let task = model.taskOn else { return }
+        renameFrom = task
+        model.renaming = task
+        panel.makeKeyAndOrderFront(nil)
+        refresh()
+    }
+
+    private func closeRename(save: Bool) {
+        guard let old = renameFrom, let typed = model.renaming else { return }
+        renameFrom = nil; model.renaming = nil
+        if save, rename(old, to: typed) { model.peek() }
+        giveKeysBack()
+    }
+
+    /// The keyboard goes back to the app the user was in: the panel stops being key, and if this app came forward, it steps back.
+    private func giveKeysBack() {
+        if panel.isKeyWindow { panel.orderOut(nil); refresh() }
+        if NSApp.isActive, let front = lastFront, !front.isTerminated {
+            NSApp.yieldActivation(to: front)
+            front.activate(from: .current)
+        }
     }
 
     private func clearAllMemory() {
@@ -465,13 +521,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case "less": if phase == .running || phase == .paused { model.shorten(minutes: minutes ?? 5) }
             case "later": if !text.isEmpty { carryOut(.later(String(text.prefix(300)))) }
             case "cancel": if phase != .idle { model.cancel() }
+            // A new name (task=) for the task on now, or for a past one (from=).
+            case "rename":
+                if let old = items.first(where: { $0.name == "from" })?.value ?? model.taskOn { rename(old, to: text) }
+                else { say("Nothing to rename. No task is on.") }
             case "recap": showRecap(companion.todayRecap())
             case "insights": showInsights(); return
             case "listen": listenHandsFree()
             case "start", "say": hear(String(text.prefix(200)), asked: true, untrusted: !trusted)
             case "done": if phase != .idle { model.done() }
             case "pause": if phase == .running { model.togglePause() }
-            case "resume": if phase == .paused { model.togglePause() }
+            case "resume": if model.waiting != nil { model.backToTask() } else if phase == .paused { model.togglePause() }
             case "more": if phase != .idle { model.extend() }
             case "break": if phase != .idle, !model.isRest { model.startBreak() }
             default: break
@@ -529,7 +589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             model.customMinutes = minutes.map(String.init) ?? ""
             panel.open(under: underIcon)
         case .pause: if phase == .running { model.togglePause() } else if phase == .finished { model.done() }   // "stop" also ends the alarm
-        case .resume: if phase == .paused { model.togglePause() }
+        case .resume: if model.waiting != nil { model.backToTask() } else if phase == .paused { model.togglePause() }   // a break ends
         case .done: if phase != .idle { model.done() }
         case .more(let m): if phase != .idle { model.extend(minutes: m) }
         case .less(let m): if phase == .running || phase == .paused { model.shorten(minutes: m) }
@@ -540,6 +600,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .whereWasI: companion.whereWasI(); return
         case .recap: showRecap(companion.todayRecap()); return
         case .week: showInsights(); return
+        case .rename(let name):      // never starts a task or changes the time
+            guard let old = model.taskOn else { say("Nothing to rename. No task is on."); return }
+            if rename(old, to: name) { say("Renamed: \(short(model.taskOn ?? name))", icon: "pencil") } else { say("It's already called that.") }
+            return
         case .nothing: break
         }
         switch c {      // show what the change came to
@@ -586,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A hidden ring still appears for the entry box, the dial and the alarm.
     private func refresh() {
         panel.layoutPill()
-        if !ringHidden || model.talk != nil || model.ask != nil || model.setup || model.pinned || model.dialShown || model.core.phase == .finished { panel.orderFrontRegardless() }
+        if !ringHidden || model.talk != nil || model.ask != nil || model.renaming != nil || model.setup || model.pinned || model.dialShown || model.core.phase == .finished { panel.orderFrontRegardless() }
         else { panel.orderOut(nil) }
     }
 
@@ -824,7 +888,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let less = m.shortenMinutes { item(menu, "Remove \(less) Minute\(less == 1 ? "" : "s")") { m.shorten() } }
             item(menu, m.isRest ? "End Break" : "Done") { m.done() }
             if !m.isRest { item(menu, "Take a \(m.suggestedBreak) Minute Break") { m.startBreak() } }
-            else if m.breakFrom != nil { item(menu, "Back to Task") { m.backToTask() } }
+            else if let w = m.waiting {
+                item(menu, "Back to Task") { m.backToTask() }
+                item(menu, "Finish \(w.task.count > 30 ? w.task.prefix(29) + "…" : w.task[...])") { m.finishWaiting() }
+            }
+            if m.taskOn != nil { item(menu, "Rename Task…") { DispatchQueue.main.async { [weak self] in self?.openRename() } } }     // once the menu is gone
             item(menu, "Cancel Timer") { m.cancel() }
         }
         if !m.recents.isEmpty {

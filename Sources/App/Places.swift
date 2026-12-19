@@ -79,7 +79,7 @@ enum Places {
             NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
             tabs += urls.count
         }
-        let files = gone.files.filter { FileManager.default.fileExists(atPath: $0) }
+        let files = gone.files.filter(isDocument)       // sessions from before may hold a terminal's folder
         for f in files { NSWorkspace.shared.open(URL(fileURLWithPath: f)) }
         // Apps with nothing else to reopen are just started, never brought forward over what is in front.
         for a in snap.apps where NSRunningApplication.runningApplications(withBundleIdentifier: a.id).isEmpty && !gone.tabs.contains(where: { $0.browser == a.id }) {
@@ -253,8 +253,13 @@ enum Places {
         return (value(ax, "AXFocusedWindow") ?? value(ax, "AXMainWindow")).map { $0 as! AXUIElement }
     }
     private static func path(_ w: AXUIElement) -> String? {
-        guard let s = value(w, "AXDocument") as? String, let u = URL(string: s), u.isFileURL else { return nil }
+        guard let s = value(w, "AXDocument") as? String, let u = URL(string: s), u.isFileURL, isDocument(u.path) else { return nil }
         return u.path
+    }
+    private static func isDocument(_ path: String) -> Bool {
+        var folder: ObjCBool = false
+        let there = FileManager.default.fileExists(atPath: path, isDirectory: &folder)
+        return worthReopening(exists: there, folder: folder.boolValue, package: NSWorkspace.shared.isFilePackage(atPath: path))
     }
 
     static func windowTitle(of app: NSRunningApplication) -> String? {

@@ -14,6 +14,7 @@ enum Command: Equatable {
     case whereWasI                           // "where was I?"
     case recap                               // "how did today go?"
     case week                                // "how did this week go?", "show my insights"
+    case rename(String)                      // "rename this to HubSpot": the task on now gets a new name, nothing else changes
 }
 
 private func sub(_ s: String, _ pattern: String, _ with: String) -> String {
@@ -55,6 +56,7 @@ func interpret(_ raw: String, active: Bool) -> Command {
         let note = text[r.upperBound...]
         return .later(note.prefix(1).uppercased() + note.dropFirst())
     }
+    if let name = renameRequest(text) { return .rename(name) }
     if matches(text, "(?:so |okay |ok )?(?:where (?:was|were) (?:i|we)|what was i (?:doing|working on|on)|where did i (?:leave off|stop|leave it)|pick up where i left off|take me back)(?: (?:on|with) (?:it|this|that|the task))?") { return .whereWasI }
     if matches(text, "(?:show (?:me )?|open )?(?:the |my |this week's |weekly )?(?:weekly recap|insights|stats|statistics|analytics|week)|how (?:did|was) (?:my |this |the )?week(?: go)?|what did i (?:do|get done|finish) this week") { return .week }
     if matches(text, "(?:show (?:me )?)?(?:today's |the |my )?(?:daily )?recap|how (?:did|was) (?:my )?(?:today|the day|my day)(?: go)?|what did i (?:do|get done|finish) today|show (?:me )?(?:my )?day") { return .recap }
@@ -100,7 +102,7 @@ func interpret(_ raw: String, active: Bool) -> Command {
     let it = "(?: (?:it|this|that|the|my|current|this one|task|timer|session|break|one))*"
     if matches(text, "no|nope|nothing|never ?mind|forget it|no thanks|cancel") { return .nothing }
     if matches(text, "(?:(?:can|could) (?:you|we) |i (?:want|need) to |let's )?(?:pause|hold|hold on|wait|stop(?: working(?: on)?| for)?)\(it)(?: for (?:a bit|a moment|a second|now))?") { return .pause }
-    if matches(text, "(?:(?:can|could) (?:you|we) |i (?:want|need) to |let's |i'm ready to )?(?:resume|unpause|continue|carry on|keep going|un-pause|i'm back|start again)\(it)(?: again)?") { return .resume }
+    if matches(text, "(?:(?:can|could) (?:you|we) |i (?:want|need) to |let's |i'm ready to )?(?:resume|unpause|continue|carry on|keep going|un-pause|i'm back|start again|(?:go |get |going )?back to (?:the |my )?(?:task|work))\(it)(?: again)?") { return .resume }
     let over = "(?:done|finished|complete|completed|over|ended)", thing = "(?:(?:the|this|my|that|current) )*(?:task|timer|one|session|work|job)"
     let nowWords = "(?:all |just |now |already |finally |officially )*"
     if matches(text, "(?:(?:i'm|i am|i've|i have|we're|we are|it's|it is|it has been|that's|that is|this is|this|\(thing)(?:'s| is| has been| was)?) )?\(nowWords)\(over)(?: (?:with|for now|here|working)\\b.*|\(it))?")
@@ -164,6 +166,26 @@ private func timeChange(_ s: String) -> Command? {
     let rest = #"(?=$|[,.;]|\s+(?:in total|total|overall|long|left|remaining|instead|only|and|but|minus|less|including|excluding|counting|barring|except|without|with|from|because|so|as|since|if|keep|keeping|that|which|of)\b)"#
     if let m = minutes("(?:make|set|change|turn|keep|update|adjust|bring|put|move|take|leave|\(down)|\(up))(?: down| up| back)? \(thisTask)\\b(?: (?:of|on|for) (?:the |this |my )?(?:\\w+ ){0,4}?(?:task|timer|session|one|it|this))?(?: down| up| back)?(?: to be| should be| be| to| at| for| as| into)?(?: a| an| just| only| about| around| exactly)*\\s+TIME\(rest)") {
         return s.range(of: #"\b(?:left|remaining|from now|from here)\b"#, options: [.regularExpression, .caseInsensitive]) != nil ? .setLeft(m) : .setTotal(m)
+    }
+    return nil
+}
+
+/// "Rename this to HubSpot outreach", "call it HubSpot", "change the name of my task to HubSpot": the new name, said as is
+/// (a time in it stays part of it). Nil otherwise, so "call the bank" stays a task, "call it done" finishes,
+/// and "change it to 20 minutes" changes the time.
+func renameRequest(_ s: String) -> String? {
+    let one = "(?:it|this|that|this one|(?:the |this |my |our |current )+(?:task|timer|session|one))"
+    let named = "(?:it|this one|(?:the |this |my |our |current )+(?:task|timer|session))"
+    for p in ["(?:rename|re-name|retitle)(?: \(one))? (?:to|as) (.+)",
+              "(?:call|name|title) \(named) (?:to |as )?(.+)",
+              "(?:change|update|fix|correct|set) (?:the |its |this |my |our |current )*(?:task(?:'s)? |timer(?:'s)? )?(?:name|title)(?: of \(one))? (?:to|as) (?:be )?(.+)"] {
+        guard let re = try? NSRegularExpression(pattern: "^" + polite + p + "$", options: .caseInsensitive),
+              let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), let r = Range(m.range(at: 1), in: s) else { continue }
+        let name = s[r].trimmingCharacters(in: CharacterSet(charactersIn: " .,!?:\"“”"))
+        if name.isEmpty || matches(name, "done|finished|complete|completed|over|ended|off|quits|a day|a night") { return nil }
+        let e = parseEntry(name)
+        if e.minutes != nil, e.task.isEmpty { return nil }
+        return name.prefix(1).uppercased() + name.dropFirst()
     }
     return nil
 }

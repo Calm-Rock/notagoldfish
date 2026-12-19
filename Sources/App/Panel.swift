@@ -47,9 +47,11 @@ final class PillPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
-        // Clicking away folds the entry box; the draft is kept.
+        // Clicking away folds the entry box; the draft is kept. The rename bubble closes unsaved.
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isKeyWindow, self.model.setup || self.model.pinned else { return }
+            guard let self, !self.isKeyWindow else { return }
+            if self.model.renaming != nil { self.model.renameDone?(false) }
+            guard self.model.setup || self.model.pinned else { return }
             self.closedAt = Date()
             self.model.setup = false
             self.model.pinned = false
@@ -111,7 +113,7 @@ final class PillPanel: NSPanel {
                 return
             }
         case .rightMouseDown:
-            if !model.setup { onRightClick?(e); return }
+            if !model.setup, model.renaming == nil { onRightClick?(e); return }
         case .leftMouseDown:
             dragged = false
             let hit = contentView?.hitTest(e.locationInWindow)
@@ -139,7 +141,7 @@ final class PillPanel: NSPanel {
                 return
             }
             // An agent's bubble: a click goes to its terminal.
-            if let t = model.talkTap, model.talk == t.text, model.ask == nil, !model.setup {
+            if let t = model.talkTap, model.talk == t.text, model.ask == nil, !model.setup, model.renaming == nil {
                 model.talkTap = nil; model.talk = nil
                 t.run()
                 return

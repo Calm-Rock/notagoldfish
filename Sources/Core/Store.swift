@@ -125,10 +125,14 @@ struct StateFile: Codable, Equatable {
     var shareDetails = false          // "Share tabs and files with assistants"
     var blockStart: Date?             // when the focus block on now began: agents typed to just before it are with you
     var withYou: [String] = []        // agent folders marked "With me" for this task
-    private enum Keys: String, CodingKey { case version, shareDetailsWithAssistants, focusBlockStart, agentsWithYou }
+    var waitingTask: String?          // during a break: the focus task that ending it goes back to
+    var waitingLeft: TimeInterval?    // that task's time left; nil when the break came at its time's up
+    private enum Keys: String, CodingKey { case version, shareDetailsWithAssistants, focusBlockStart, agentsWithYou, waitingTask, waitingSecondsLeft }
 
-    init(timer: TimerCore = TimerCore(), shareDetails: Bool = false, blockStart: Date? = nil, withYou: [String] = []) {
+    init(timer: TimerCore = TimerCore(), shareDetails: Bool = false, blockStart: Date? = nil, withYou: [String] = [],
+         waitingTask: String? = nil, waitingLeft: TimeInterval? = nil) {
         self.timer = timer; self.shareDetails = shareDetails; self.blockStart = blockStart; self.withYou = withYou
+        self.waitingTask = waitingTask; self.waitingLeft = waitingLeft
     }
     init(from d: Decoder) throws {
         timer = try TimerCore(from: d)
@@ -136,6 +140,8 @@ struct StateFile: Codable, Equatable {
         shareDetails = (try? c.decodeIfPresent(Bool.self, forKey: .shareDetailsWithAssistants)) ?? false
         blockStart = (try? c.decodeIfPresent(Date.self, forKey: .focusBlockStart)) ?? nil
         withYou = (try? c.decodeIfPresent([String].self, forKey: .agentsWithYou)) ?? []
+        waitingTask = (try? c.decodeIfPresent(String.self, forKey: .waitingTask)) ?? nil
+        waitingLeft = (try? c.decodeIfPresent(Double.self, forKey: .waitingSecondsLeft)) ?? nil
     }
     func encode(to e: Encoder) throws {
         try timer.encode(to: e)
@@ -144,6 +150,8 @@ struct StateFile: Codable, Equatable {
         try c.encode(shareDetails, forKey: .shareDetailsWithAssistants)
         try c.encodeIfPresent(blockStart, forKey: .focusBlockStart)
         try c.encode(withYou, forKey: .agentsWithYou)
+        try c.encodeIfPresent(waitingTask, forKey: .waitingTask)
+        try c.encodeIfPresent(waitingLeft, forKey: .waitingSecondsLeft)
     }
 }
 

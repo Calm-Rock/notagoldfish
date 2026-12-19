@@ -104,6 +104,13 @@ final class AgentDesk {
         publish()
     }
 
+    /// The task got a new name: the same block, with its start and its "With me" marks.
+    func renamed(_ old: String, to new: String) {
+        guard sameTaskName(task, old) else { return }
+        task = new
+        publish()
+    }
+
     /// "With me": this folder's pings come through for the rest of this task.
     func mark(_ folder: String) {
         guard !marked.contains(folder) else { return }

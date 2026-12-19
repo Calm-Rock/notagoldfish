@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 private let blue = Color(hue: 0.58, saturation: 0.75, brightness: 0.95)
@@ -22,7 +23,7 @@ struct PillView: View {
     @ObservedObject var m: Model
 
     static func size(_ m: Model) -> NSSize {
-        if m.ask != nil { return NSSize(width: 372 + margin * 2, height: 60 + margin * 2) }
+        if m.ask != nil || m.renaming != nil { return NSSize(width: 372 + margin * 2, height: 60 + margin * 2) }
         if m.talk != nil { return NSSize(width: 300 + margin * 2, height: 60 + margin * 2) }
         if m.setup { return NSSize(width: 312 + margin * 2, height: (m.hint == nil ? 84 : 110) + margin * 2) }
         let d = m.dialShown ? dial + margin * 2 : dot + dotMargin * 2
@@ -31,7 +32,13 @@ struct PillView: View {
 
     var body: some View {
         Group {
-            if let ask = m.ask {
+            if m.renaming != nil {
+                // Over anything else, so the field keeps the keyboard until Save or Cancel.
+                RenameView(m: m)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .glass(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                    .padding(Self.margin)
+            } else if let ask = m.ask {
                 // A link from outside wants to change something: nothing happens until one of these is clicked.
                 HStack(spacing: 6) {
                     Text(ask.text).font(.system(size: 13.5, weight: .medium)).lineLimit(2).truncationMode(.tail)
@@ -106,23 +113,37 @@ private struct DialView: View {
         }
         .offset(open ? .zero : m.dotOffset)
         .accessibilityElement(children: open ? .contain : .combine)
-        .accessibilityLabel((m.core.phase == .idle ? "Not A Goldfish, start a task" : "\(m.core.task), \(m.timeText)")
-                            + (m.agentDot > 0 ? ", \(m.agentDot) agent\(m.agentDot == 1 ? "" : "s") waiting" : ""))
+        .accessibilityLabel(label)
         .accessibilityAction { if m.core.phase == .idle { m.setup = true } else { m.pinned = true } }
         .help(m.core.phase == .idle ? "Click to start a task" : "")
     }
 
+    private var label: String {
+        var s = m.core.phase == .idle ? "Not A Goldfish, start a task" : "\(m.core.task), \(m.timeText)"
+        if let w = m.waiting { s += ", \(w.task) waiting" + (w.hasTimeLeft ? " with \(clock(w.left ?? 0)) left" : "") }
+        if m.agentDot > 0 { s += ", \(m.agentDot) agent\(m.agentDot == 1 ? "" : "s") waiting" }
+        return s
+    }
+
     private var face: some View {
         VStack(spacing: 5) {
-            // With agents waiting, at time's up, or with a way back to the task, the name keeps one line so the rest fits.
-            let back = m.isRest ? m.breakFrom?.task : nil, focusUp = finished && !m.isRest
+            // With agents waiting, at time's up, or with a task behind the break, the name keeps one line so the rest fits.
+            let w = m.waiting, back = w?.task, focusUp = finished && !m.isRest
+            let left = w.flatMap { $0.hasTimeLeft ? clock($0.left ?? 0) : nil }      // what the task goes on with
             let agents = finished || back != nil ? nil : m.agentLine
             let oneLine = agents != nil || back != nil || focusUp
-            Text(finished && m.isRest ? "Break's over" : m.core.task)
+            let name = Text(finished && m.isRest ? "Break's over" : m.core.task)
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
                 .multilineTextAlignment(.center).lineLimit(oneLine ? 1 : 2).truncationMode(.tail)
                 .frame(width: 102).frame(height: oneLine ? 16 : 32, alignment: .bottom)
-                .help(m.core.task)
+            if m.isRest {
+                name.help(m.core.task)
+            } else {
+                // A misheard name is fixed here, without touching the timer.
+                Button { m.renameOpen?() } label: { name.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .help("\(m.core.task). Click to rename").accessibilityLabel("\(m.core.task). Rename")
+            }
             Button { if !finished { m.togglePause() } } label: {
                 Text((finished ? "+" : "") + m.timeText)
                     .font(.system(size: 25, weight: .semibold, design: .rounded).monospacedDigit())
@@ -141,21 +162,37 @@ private struct DialView: View {
                     RoundButton(title: "+5", label: "5 more minutes on this task") { m.extend() }
                     RoundButton(title: "+10", label: "10 more minutes on this task") { m.extend(minutes: 10) }
                     RoundButton(symbol: "checkmark", label: "Done", fill: coral) { m.done() }
+                } else if finished, let back {
+                    RoundButton(title: "+5", label: "5 more minutes of break") { m.extend() }
+                    RoundButton(title: "Back to task", label: "Back to task, \(back), " + (left.map { "\($0) left" } ?? "10 minutes"), fill: coral, width: 78) { m.backToTask() }
                 } else if finished {
                     RoundButton(symbol: "plus", label: "5 more minutes") { m.extend() }
                     RoundButton(symbol: "arrow.right", label: "Back to work", fill: coral) { m.backToWork() }
                 } else {
                     RoundButton(symbol: "minus", label: "Remove \(m.shortenMinutes ?? 1) min") { m.shorten() }
                         .disabled(m.shortenMinutes == nil).opacity(m.shortenMinutes == nil ? 0.3 : 1)
-                    RoundButton(symbol: "checkmark", label: m.isRest ? "End break" : "Done", fill: blue) { m.done() }
+                    if let back {
+                        RoundButton(title: "End break", label: left.map { "End break, back to \(back), \($0) left" } ?? "End break, then choose whether to carry on with \(back)",
+                                    fill: blue, width: 62) { m.done() }
+                    } else {
+                        RoundButton(symbol: "checkmark", label: m.isRest ? "End break" : "Done", fill: blue) { m.done() }
+                    }
                     RoundButton(symbol: "plus", label: "Add 5 min") { m.extend() }
                 }
             }
             // Secondary, in plain text under the buttons.
             if focusUp {
                 TextButton(title: "Break, \(m.suggestedBreak) min", label: "Finish and take a \(m.suggestedBreak) minute break") { m.startBreak() }
-            } else if let back {
-                TextButton(title: "Back to task", label: "Back to task: \(back)") { m.backToTask() }
+            } else if let back, let left {
+                // The time the task goes back to. Its name is not on the dial during the break, so this renames it.
+                Button { m.renameOpen?() } label: {
+                    Text("\(left) left on task").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8).frame(width: 100, height: 14).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).padding(.top, -2)
+                .help("\(back). Click to rename").accessibilityLabel("\(left) left on \(back). Rename")
+            } else if let back, !finished {
+                TextButton(title: "Back to task", label: "Back to task, \(back), 10 more minutes") { m.backToTask() }
             }
         }
         .offset(y: -1)
@@ -173,16 +210,17 @@ private struct RoundButton: View {
     var symbol = "", title: String? = nil
     let label: String
     var fill: Color?
+    var width: CGFloat? = nil       // for a longer text, e.g. "End break"
     let action: () -> Void
     @State private var over = false
     var body: some View {
         Button(action: action) {
             Group {
-                if let title { Text(title).font(.system(size: 11.5, weight: .bold).monospacedDigit()) }
+                if let title { Text(title).font(.system(size: 11.5, weight: .bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8) }
                 else { Image(systemName: symbol).font(.system(size: 11, weight: .bold)) }
             }
             .foregroundStyle(fill == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
-            .frame(width: title == nil ? 27 : 34, height: 27)
+            .frame(width: width ?? (title == nil ? 27 : 34), height: 27)
             .background(Capsule().fill(fill.map { $0.opacity(over ? 0.8 : 1) } ?? .primary.opacity(over ? 0.22 : 0.11)))
             .contentShape(Capsule())
         }
@@ -222,6 +260,34 @@ private struct Chip: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { over = $0 }
+    }
+}
+
+/// A new name for the task on now: Return or Save saves, Esc or Cancel closes. The timer is not touched.
+private struct RenameView: View {
+    @ObservedObject var m: Model
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("New name", text: Binding(get: { m.renaming ?? "" }, set: { if m.renaming != nil { m.renaming = $0 } }),
+                      prompt: Text("Task name").foregroundStyle(.secondary))
+                .textFieldStyle(.plain).font(.system(size: 14, weight: .medium))
+                .focused($focused)
+                .onSubmit { m.renameDone?(true) }
+                .frame(maxWidth: .infinity).padding(.trailing, 4)
+            Chip(title: "Cancel", filled: false) { m.renameDone?(false) }.frame(width: 62)
+            Chip(title: "Save", filled: true) { m.renameDone?(true) }.frame(width: 58)
+        }
+        .padding(.horizontal, 16)
+        .onAppear {
+            // The whole name selected, so typing replaces it.
+            DispatchQueue.main.async {
+                focused = true
+                DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+            }
+        }
+        .onExitCommand { m.renameDone?(false) }
     }
 }
 

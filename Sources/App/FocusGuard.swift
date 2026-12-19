@@ -137,6 +137,12 @@ final class FocusGuard {
         if app.activationPolicy == .regular, app != .current, let id = app.bundleIdentifier, fits(id) { place = id }
     }
 
+    /// The task got a new name: the same block carries on, locked to the same apps, with no new 30 s to settle.
+    func renamed(_ old: String, to new: String) {
+        if let s = saved, sameTaskName(s.task, old) { saved?.task = new }
+        if let s = skip, sameTaskName(s, old) { skip = new }
+    }
+
     /// Call when another app comes to the front.
     func activated(_ app: NSRunningApplication) {
         guard on, let id = app.bundleIdentifier else { return }

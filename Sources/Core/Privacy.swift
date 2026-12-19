@@ -1,6 +1,6 @@
 import Foundation
 
-// Who may do what, and what is never kept: links, assistants, the never record list, private windows, forgetting.
+// Who may do what, and what is never kept: links, assistants, the never record list, private windows, forgetting, renaming.
 
 // MARK: onetask:// links
 
@@ -18,11 +18,11 @@ func linkGate(_ host: String, trusted: Bool) -> LinkGate {
     }
 }
 
-/// A sentence from a link without the token must not replace the task on now or park a note without being asked.
+/// A sentence from a link without the token must not replace or rename the task on now, or park a note, without being asked.
 func needsConfirm(_ c: Command, active: Bool) -> Bool {
     switch c {
     case .start: return active
-    case .later: return true
+    case .later, .rename: return true
     default: return false
     }
 }
@@ -34,8 +34,9 @@ func taskRunning(_ c: TimerCore, now: Date) -> Bool {
     c.kind == .focus && (c.phase == .paused || (c.phase == .running && c.remaining(now: now) > 0))
 }
 
-/// Why a command would change nothing right now. Nil when it would act.
-func noOpReason(_ command: String, _ c: TimerCore, now: Date) -> String? {
+/// Why a command would change nothing right now. Nil when it would act. `waiting`: the task behind a break, which resume goes back to.
+func noOpReason(_ command: String, _ c: TimerCore, waiting: String? = nil, now: Date) -> String? {
+    if command == "resume", c.kind == .rest, c.phase != .idle, waiting != nil { return nil }
     switch (command, c.phase) {
     case ("done", .idle), ("cancel", .idle), ("add", .idle), ("less", .idle), ("pause", .idle), ("resume", .idle), ("break", .idle):
         return "No timer is running, so nothing changed."
@@ -46,6 +47,12 @@ func noOpReason(_ command: String, _ c: TimerCore, now: Date) -> String? {
     case ("break", _) where c.kind == .rest: return "Already on a break."
     default: return nil
     }
+}
+
+/// The task waiting behind a break, for assistants. `left` is nil when the break came at its time's up.
+func waitingText(_ task: String, left: TimeInterval?) -> String {
+    if let left, left >= 1 { return "Waiting: \(task), \(clock(left)) left. Ending the break (finish_task or resume) goes back to it with that time." }
+    return "Waiting: \(task), its time was up. resume carries it on for 10 min; finish_task ends the break."
 }
 
 let hiddenDetails = "Tabs and files are hidden (turn on Share tabs and files with assistants in Settings, Memory)"
@@ -147,9 +154,49 @@ func csvForgetting(_ task: String, in csv: String) -> String {
     let lines = csv.split(separator: "\n").enumerated().filter { n, line in
         let parts = line.split(separator: ",", maxSplits: 2).map(String.init)
         guard n > 0, parts.count == 3 else { return true }
-        var t = parts[2]
-        if t.hasPrefix("\""), t.hasSuffix("\""), t.count >= 2 { t = String(t.dropFirst().dropLast()).replacingOccurrences(of: "\"\"", with: "\"") }
-        return !sameTaskName(t, task)
+        return !sameTaskName(csvTask(parts[2]), task)
     }
     return lines.map { String($0.element) }.joined(separator: "\n") + "\n"
+}
+
+/// The task column of history.csv as written: "\"Emails, \"\"urgent\"\"\"" -> "Emails, \"urgent\"".
+private func csvTask(_ field: String) -> String {
+    guard field.hasPrefix("\""), field.hasSuffix("\""), field.count >= 2 else { return field }
+    return String(field.dropFirst().dropLast()).replacingOccurrences(of: "\"\"", with: "\"")
+}
+
+// MARK: Renaming (voice often mishears a name)
+
+/// A new name as typed or said: trimmed, on one line, at most 200 characters. Nil when empty or unchanged, which means cancel.
+/// A time at its end stays part of the name.
+func newTaskName(_ typed: String, from old: String) -> String? {
+    let n = String(typed.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces).prefix(200))
+    return n.isEmpty || n == old.trimmingCharacters(in: .whitespacesAndNewlines) ? nil : n
+}
+
+/// Every session of this task under the new name, matched as forgetting does. Snapshots and parked notes stay as they are.
+/// A name that already exists merges the two, so their estimates are worked out together.
+func renaming(_ task: String, to new: String, in sessions: [Session]) -> [Session] {
+    sessions.map { s in var s = s; if sameTaskName(s.task, task) { s.task = new }; return s }
+}
+
+/// history.csv (or one row of it) with the task renamed. Every other line, the heading included, is kept byte for byte.
+func csvRenaming(_ task: String, to new: String, in csv: String) -> String {
+    csv.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+        let parts = line.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
+        guard line != "finished_at,minutes,task", parts.count == 3, sameTaskName(csvTask(String(parts[2])), task) else { return String(line) }
+        return "\(parts[0]),\(parts[1]),\(csvField(new))"
+    }.joined(separator: "\n")
+}
+
+/// Start Again ("minutes\ttask", newest first) with the task renamed, and the new name in it once.
+func recentsRenaming(_ task: String, to new: String, in recents: [String]) -> [String] {
+    var seen = false
+    return recents.compactMap { r in
+        let parts = r.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return r }
+        let renamed = sameTaskName(parts[1], task)
+        if sameTaskName(renamed ? new : parts[1], new) { if seen { return nil }; seen = true }
+        return renamed ? "\(parts[0])\t\(new)" : r
+    }
 }

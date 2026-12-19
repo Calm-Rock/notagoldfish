@@ -33,6 +33,17 @@ struct Session: Codable, Equatable, Identifiable {
     var finished: Bool { outcome == .done }
 }
 
+/// A session ending (or stopping for a break): how, and the focus minutes the timer adds to it.
+func closeSession(_ s: Session, _ how: Outcome, spent: Int, at: Date) -> Session {
+    var s = s; s.outcome = how; s.spent += spent; s.ended = at; return s
+}
+
+/// A session its task carries on: `more` minutes planned on top, and `unspent` minutes taken back because the timer holds them
+/// again (after a break with time left, the timer's elapsed time includes the focus time from before the break).
+func reopenSession(_ s: Session, more: Int, unspent: Int) -> Session {
+    var s = s; s.outcome = .open; s.ended = nil; s.planned += more; s.spent = max(0, s.spent - unspent); return s
+}
+
 // MARK: Matching tasks
 
 private let stopWords: Set<String> = ["a", "an", "the", "my", "our", "to", "for", "of", "on", "and", "with", "in", "at", "some", "this", "that", "do", "work", "task"]
@@ -87,6 +98,10 @@ func lastPlace(for task: String, in sessions: [Session], now: Date) -> Session? 
         s.snapshot.map { !$0.isEmpty } == true && now.timeIntervalSince(s.started) < 30 * 86400 && taskSimilarity(task, s.task) >= 0.75
     }
 }
+
+/// Whether a path is a document worth reopening. A plain folder is not: terminals and editors report the folder they work in,
+/// and opening that only pops up a Finder window. Documents that are folders inside (packages, such as .pages) are fine.
+func worthReopening(exists: Bool, folder: Bool, package: Bool) -> Bool { exists && (!folder || package) }
 
 /// Tabs and files from the snapshot that are not open now.
 func missing(_ snap: Snapshot, openURLs: Set<String>, openFiles: Set<String>) -> (tabs: [Tab], files: [String]) {

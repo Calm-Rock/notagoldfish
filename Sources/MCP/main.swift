@@ -19,7 +19,8 @@ func loadSessions() -> [Session] {
     var all = decodeMemory(d) ?? []
     // The task on now counts with the time spent so far.
     if let i = all.indices.last, all[i].outcome == .open, let c = loadState(), c.phase != .idle, c.kind == .focus, c.task == all[i].task {
-        all[i].spent += Int((c.elapsed(now: Date()) / 60).rounded())     // after "Back to task" it already holds the time before the break
+        // The session holds only focus time the timer does not: after a break with time left the timer holds the time before it.
+        all[i].spent += Int((c.elapsed(now: Date()) / 60).rounded())
     }
     return all
 }
@@ -67,16 +68,17 @@ func hereWithYou(_ st: StateFile, now: Date) -> Bool {
 }
 
 func statusText() -> String {
-    guard let c = loadState() else { return appRunning() ? "No timer yet." : "Not A Goldfish is not running. Starting a task opens it." }
-    let notes = later()
+    guard let st = loadStateFile() else { return appRunning() ? "No timer yet." : "Not A Goldfish is not running. Starting a task opens it." }
+    let c = st.timer, notes = later()
     let parked = notes.isEmpty ? "" : "\nParked for later: \(notes.count)"
+    let waiting = c.kind == .rest && c.phase != .idle ? st.waitingTask.map { "\n" + waitingText($0, left: st.waitingLeft) } ?? "" : ""
     switch c.phase {
     case .idle: return "No timer running." + parked
-    case .finished: return "Time's up on \(c.task)." + parked
+    case .finished: return (c.kind == .rest ? "The break is over." : "Time's up on \(c.task).") + waiting + parked
     case .running, .paused:
         let left = c.remaining(now: Date())
         let kind = c.kind == .focus ? "Focusing on" : "On a break:"
-        return "\(kind) \(c.task)\(c.phase == .paused ? " (paused)" : "")\n\(clock(left)) left of \(Int((c.total / 60).rounded())) min, \(Int((c.elapsed(now: Date()) / 60).rounded())) min done" + parked
+        return "\(kind) \(c.task)\(c.phase == .paused ? " (paused)" : "")\n\(clock(left)) left of \(Int((c.total / 60).rounded())) min, \(Int((c.elapsed(now: Date()) / 60).rounded())) min done" + waiting + parked
     }
 }
 
@@ -112,7 +114,8 @@ func deliver(_ host: String, _ query: [String: String] = [:], watch: URL? = stat
 
 /// A timer command as a tool result. One that would change nothing is an error with the reason, not a status.
 func command(_ host: String, _ query: [String: String] = [:], ok: (() -> Bool)? = nil) -> (String, Bool) {
-    if let why = noOpReason(host, loadState() ?? TimerCore(), now: Date()) { return (why, true) }
+    let st = loadStateFile()
+    if let why = noOpReason(host, st?.timer ?? TimerCore(), waiting: st?.waitingTask, now: Date()) { return (why, true) }
     let r = deliver(host, query, ok: ok)
     if let p = r.problem { return (p, true) }
     return r.confirmed ? (statusText(), false) : ("Not A Goldfish did not confirm this, so it may not have happened.\n" + statusText(), true)
@@ -133,7 +136,7 @@ func dayName(_ d: Date) -> String {
 }
 
 let tools: [Tool] = [
-    Tool(name: "get_status", description: "What the timer is doing now: the task, time left, paused or not, and how many thoughts are parked.",
+    Tool(name: "get_status", description: "What the timer is doing now: the task, time left, paused or not, and how many thoughts are parked. During a break: the task waiting behind it and the time it has left.",
          properties: [:], required: [], readOnly: true) { _ in (statusText(), false) },
 
     Tool(name: "start_task", description: "Start focusing on a task. If a task is already running or paused this is an error that names it and its time left, and nothing changes, unless replace is true. If this task was worked on before, the app reopens the tabs and files it had open. Returns the new status.",
@@ -151,17 +154,43 @@ let tools: [Tool] = [
     },
 
     Tool(name: "pause", description: "Pause the running timer. An error if nothing is running or it is already paused.", properties: [:], required: [], readOnly: false) { _ in command("pause") },
-    Tool(name: "resume", description: "Resume a paused timer. An error if nothing is paused.", properties: [:], required: [], readOnly: false) { _ in command("resume") },
-    Tool(name: "finish_task", description: "Mark the task on now as done. Counts as finished in the memory and insights. An error if no timer is running.",
+    Tool(name: "resume", description: "Resume a paused timer. During a break that has a task waiting behind it, ends the break and goes back to that task: with the time it had left, or for 10 minutes if the break came at its time's up. An error if there is nothing to resume.", properties: [:], required: [], readOnly: false) { _ in command("resume") },
+    Tool(name: "finish_task", description: "Mark the focus task on now as done; counts as finished in the memory and insights. During a break it ends the break and goes back to the task waiting behind it, with the time it had left (a break taken at that task's time's up just ends). An error if no timer is running.",
          properties: [:], required: [], readOnly: false) { _ in command("done") },
     Tool(name: "cancel_task", description: "Stop the timer without marking the task done. An error if no timer is running.", properties: [:], required: [], readOnly: false) { _ in command("cancel") },
-    Tool(name: "take_break", description: "End the focus block and start a break. An error if no task is running or a break is already on.", properties: [:], required: [], readOnly: false) { _ in command("break") },
+    Tool(name: "take_break", description: "Start a break. The task waits behind it with the time it had left, and comes back when the break ends. An error if no task is running or a break is already on.", properties: [:], required: [], readOnly: false) { _ in command("break") },
     Tool(name: "add_time", description: "Add minutes to the timer (5 if left out). An error if no timer is running.", properties: ["minutes": minutesProp], required: [], readOnly: false) { a in
         command("add", ["minutes": String(min(max(int(a, "minutes") ?? 5, 1), 600))])
     },
     Tool(name: "remove_time", description: "Take minutes off the timer (5 if left out), never leaving less than one. An error if no timer is running or a minute or less is left.", properties: ["minutes": minutesProp], required: [], readOnly: false) { a in
         command("less", ["minutes": String(min(max(int(a, "minutes") ?? 5, 1), 600))])
     },
+    Tool(name: "rename_task", description: "Give a task its right name, e.g. when voice misheard it. Without task: the task on now (running, paused, at time's up, or waiting behind a break); its timer is not touched. With task: a past task. Every session of that name is renamed, in the memory and the history log; a name that already exists merges the two, so they count as one task for estimates. An error if no task is on, there is no such task, or the name is unchanged.",
+         properties: ["new_name": ["type": "string", "description": "The right name, e.g. \"Learn about HubSpot\""],
+                      "task": ["type": "string", "description": "A past task to rename. Leave out for the task on now."]],
+         required: ["new_name"], readOnly: false) { a in
+        guard let typed = str(a, "new_name") else { return ("A new name is needed.", true) }
+        let st = loadStateFile(), c = st?.timer ?? TimerCore()
+        let on: String? = c.phase == .idle ? nil : c.kind == .focus ? c.task : st?.waitingTask
+        var q: [String: String] = [:]
+        let old: String
+        if let t = str(a, "task") {
+            guard let found = loadSessions().last(where: { sameTaskName($0.task, t) })?.task ?? on.flatMap({ sameTaskName($0, t) ? $0 : nil }) else {
+                return ("No task named \"\(t)\" in the memory. Nothing changed.", true)
+            }
+            old = found; q["from"] = found
+        } else {
+            guard let on else { return ("No task is on, so there is nothing to rename. Pass task to rename a past one.", true) }
+            old = on
+        }
+        guard let new = newTaskName(typed, from: old) else { return ("\(old) already has that name. Nothing changed.", true) }
+        q["task"] = new
+        let r = deliver("rename", q)
+        if let p = r.problem { return (p, true) }
+        return r.confirmed ? ("Renamed \(old) to \(new).\n" + statusText(), false)
+                           : ("Not A Goldfish did not confirm this, so it may not have happened.\n" + statusText(), true)
+    },
+
     Tool(name: "park_thought", description: "Save a stray thought for later without breaking focus. It comes back at the break. Returns the note and how many are parked, or an error if the app did not save it.",
          properties: ["note": ["type": "string", "description": "The thought, e.g. \"Pay the hosting bill\""]], required: ["note"], readOnly: false) { a in
         guard let n = str(a, "note").map({ String($0.replacingOccurrences(of: "\n", with: " ").prefix(300)) }) else { return ("A note is needed.", true) }
@@ -342,7 +371,7 @@ func handle(_ msg: [String: Any]) {
         reply(id, ["protocolVersion": ["2025-06-18", "2025-03-26", "2024-11-05"].contains(asked) ? asked : "2025-06-18",
                    "capabilities": ["tools": ["listChanged": false]],
                    "serverInfo": ["name": "not-a-goldfish", "title": "Not A Goldfish", "version": version],
-                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. Tabs, page titles and file paths are shared only if the user allowed it in the app's Settings. Coding agents: to ask the user something during their focus, use ask_human (it waits for their break unless it is urgent and you are part of what they are focusing on), then check_replies later; agents_status says what every agent is doing."])
+                   "instructions": "Not A Goldfish is a focus timer on this Mac with a memory. Use get_status before changing the timer, usual_time before choosing a length, and park_thought for anything the user wants to remember without switching tasks. rename_task fixes a misheard task name without touching the timer. start_task will not replace a running task unless replace is true: pass that only when the user asked to switch. A command that would change nothing comes back as an error with the reason. A break is like a pause: the task waits behind it, and finish_task or resume during the break goes back to it. Tabs, page titles and file paths are shared only if the user allowed it in the app's Settings. Coding agents: to ask the user something during their focus, use ask_human (it waits for their break unless it is urgent and you are part of what they are focusing on), then check_replies later; agents_status says what every agent is doing."])
     case "ping": reply(id, [:])
     case "tools/list":
         reply(id, ["tools": tools.map { t in
