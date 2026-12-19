@@ -127,15 +127,17 @@ private struct DialView: View {
 
     private var face: some View {
         VStack(spacing: 5) {
-            // With agents waiting, at time's up, or with a task behind the break, the name keeps one line so the rest fits.
             let w = m.waiting, back = w?.task, focusUp = finished && !m.isRest
             let left = w.flatMap { $0.hasTimeLeft ? clock($0.left ?? 0) : nil }      // what the task goes on with
             let agents = finished || back != nil ? nil : m.agentLine
-            let oneLine = agents != nil || back != nil || focusUp
+            let four: CGFloat? = !finished && back == nil ? 25 : nil       // four buttons in a row: a little smaller
+            // Two lines for the name where nothing else needs the room, set higher so the buttons stay where the dial is wide.
+            let two = four != nil && agents == nil
             let name = Text(finished && m.isRest ? "Break's over" : m.core.task)
-                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
-                .multilineTextAlignment(.center).lineLimit(oneLine ? 1 : 2).truncationMode(.tail)
-                .frame(width: 102).frame(height: oneLine ? 16 : 32, alignment: .bottom)
+                .font(.system(size: two ? 11.5 : 12.5, weight: .semibold)).foregroundStyle(.primary)
+                .multilineTextAlignment(.center).lineLimit(two ? 2 : 1).truncationMode(.tail)
+                .frame(width: two ? 92 : 102).frame(height: two ? 28 : 16, alignment: .bottom)
+                .padding(.top, two ? -14 : 0)       // the extra line does not push the rest down
             if m.isRest {
                 name.help(m.core.task)
             } else {
@@ -157,7 +159,7 @@ private struct DialView: View {
                 Text(agents).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.tail).frame(width: 112).padding(.top, -3)
             }
-            HStack(spacing: 4) {
+            HStack(spacing: four == nil ? 4 : 3) {
                 if focusUp {
                     RoundButton(title: "+5", label: "5 more minutes on this task") { m.extend() }
                     RoundButton(title: "+10", label: "10 more minutes on this task") { m.extend(minutes: 10) }
@@ -169,15 +171,16 @@ private struct DialView: View {
                     RoundButton(symbol: "plus", label: "5 more minutes") { m.extend() }
                     RoundButton(symbol: "arrow.right", label: "Back to work", fill: coral) { m.backToWork() }
                 } else {
-                    RoundButton(symbol: "minus", label: "Remove \(m.shortenMinutes ?? 1) min") { m.shorten() }
+                    RoundButton(symbol: "minus", label: "Remove \(m.shortenMinutes ?? 1) min", size: four ?? 27) { m.shorten() }
                         .disabled(m.shortenMinutes == nil).opacity(m.shortenMinutes == nil ? 0.3 : 1)
                     if let back {
                         RoundButton(title: "End break", label: left.map { "End break, back to \(back), \($0) left" } ?? "End break, then choose whether to carry on with \(back)",
                                     fill: blue, width: 62) { m.done() }
                     } else {
-                        RoundButton(symbol: "checkmark", label: m.isRest ? "End break" : "Done", fill: blue) { m.done() }
+                        RoundButton(symbol: paused ? "play.fill" : "pause.fill", label: paused ? "Resume" : "Pause", size: four ?? 27) { m.togglePause() }
+                        RoundButton(symbol: "checkmark", label: m.isRest ? "End break" : "Done", fill: blue, size: four ?? 27) { m.done() }
                     }
-                    RoundButton(symbol: "plus", label: "Add 5 min") { m.extend() }
+                    RoundButton(symbol: "plus", label: "Add 5 min", size: four ?? 27) { m.extend() }
                 }
             }
             // Secondary, in plain text under the buttons.
@@ -211,6 +214,7 @@ private struct RoundButton: View {
     let label: String
     var fill: Color?
     var width: CGFloat? = nil       // for a longer text, e.g. "End break"
+    var size: CGFloat = 27
     let action: () -> Void
     @State private var over = false
     var body: some View {
@@ -220,7 +224,7 @@ private struct RoundButton: View {
                 else { Image(systemName: symbol).font(.system(size: 11, weight: .bold)) }
             }
             .foregroundStyle(fill == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
-            .frame(width: width ?? (title == nil ? 27 : 34), height: 27)
+            .frame(width: width ?? (title == nil ? size : 34), height: size)
             .background(Capsule().fill(fill.map { $0.opacity(over ? 0.8 : 1) } ?? .primary.opacity(over ? 0.22 : 0.11)))
             .contentShape(Capsule())
         }
